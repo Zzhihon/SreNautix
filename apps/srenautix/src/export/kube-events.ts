@@ -3,6 +3,8 @@
 // 结果解析成与来源无关的观测（Observation），由 kube-warnings.ts 归到各事件。
 import type { KubeWarningSource, KubeWarningUnit, LabelProfile, MetricSeries } from '@srenautix/contract';
 import { logqlString, re2Escape } from '@srenautix/integration-sdk';
+import { z } from 'zod';
+import { duration } from '../kernel/config-schema.js';
 
 /** Loki 与 Prometheus 的标签名 */
 export const LOKI_LABEL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -370,3 +372,42 @@ export function ksmObservations(
   }
   return out;
 }
+
+const kubeEventFieldSchema = z.union([
+  z.object({ line: z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]*$/) }).strict(),
+  z.object({ label: z.string().regex(LOKI_LABEL_NAME) }).strict(),
+]);
+
+/** Kubernetes 事件日志配置（datasources.loki.kube_events，ADR 0185）。 */
+export const kubeEventsConfig = z
+  .object({
+    format: z.enum(KUBE_EVENT_FORMAT_NAMES).default('alloy_json'),
+    stream: z.record(z.string().regex(LOKI_LABEL_NAME), z.string().min(1)).optional(),
+    fields: z
+      .object({
+        reason: kubeEventFieldSchema.optional(),
+        kind: kubeEventFieldSchema.optional(),
+        namespace: kubeEventFieldSchema.optional(),
+        name: kubeEventFieldSchema.optional(),
+        node: kubeEventFieldSchema.optional(),
+      })
+      .strict()
+      .default({}),
+    reasons: z
+      .array(z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/))
+      .min(1)
+      .default([...DEFAULT_KUBE_WARNING_REASONS]),
+    max_series: z.number().int().min(100).max(50_000).default(5000),
+    timeout: duration.default('60s'),
+  })
+  .strict()
+  .refine((k) => k.stream !== undefined || KUBE_EVENT_FORMATS[k.format].stream !== null, {
+    message: '这个格式没有约定的日志流标签，必须填写 kube_events.stream',
+  })
+  .default({
+    format: 'alloy_json',
+    fields: {},
+    reasons: [...DEFAULT_KUBE_WARNING_REASONS],
+    max_series: 5000,
+    timeout: '60s',
+  });

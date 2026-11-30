@@ -22,7 +22,7 @@ import { pgConfigFromEnv } from '../kernel/store/pg-env.js';
 import { parseDuration, parseListen, readSecretFile } from '../kernel/files.js';
 import { loadServerConfig, opsRepositories, type ServerConfig } from '../config/server.js';
 import { externalRootSettings } from '../notify/config.js';
-import { noveltyOptions } from '../config/novelty.js';
+import { noveltyOptions } from '../stage-a/config.js';
 import { kubernetesRollouts } from '../changes/kubernetes.js';
 import { ksmRollouts } from '../changes/ksm-rollouts.js';
 import { MetricsChanges } from '../changes/metrics-changes.js';

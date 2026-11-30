@@ -1,6 +1,6 @@
 import type { EvidenceNovelty, EvidenceResult } from '@srenautix/contract';
 import { describe, expect, it } from 'vitest';
-import { noveltyConfig, noveltyOptions } from '../../src/config/novelty.js';
+import { noveltyConfig, noveltyOptions } from '../../src/stage-a/config.js';
 import { cardsOf } from '../../src/remediation/render.js';
 import { deriveDisposition } from '../../src/research/disposition.js';
 import { incidentBook } from '../../src/research/incident.js';

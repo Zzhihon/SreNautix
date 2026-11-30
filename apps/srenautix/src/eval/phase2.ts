@@ -14,7 +14,7 @@ import { Catalog, DEFAULT_CATALOG_PATH } from '../proposals/catalog.js';
 import type { QueryRunner } from '../research/checks.js';
 import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import type { Language } from '../prompts/index.js';
-import { noveltyOptions } from '../config/novelty.js';
+import { noveltyOptions } from '../stage-a/config.js';
 import { isRoutine } from '../stage-a/novelty.js';
 import { PackEvidence, PackRules } from '../stage-a/pack-evidence.js';
 import { EvidenceSource, PackRuntime } from '../stage-a/packs.js';

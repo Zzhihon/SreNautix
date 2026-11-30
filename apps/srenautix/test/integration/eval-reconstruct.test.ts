@@ -12,7 +12,7 @@ import {
   type TopologyNode,
 } from '@srenautix/contract';
 import { DEFAULT_REVISION_LABELS } from '../../src/changes/kubernetes.js';
-import { NOVELTY_CONFIG_DEFAULT } from '../../src/config/novelty.js';
+import { NOVELTY_CONFIG_DEFAULT } from '../../src/stage-a/config.js';
 import { NOTIFY_RULES_DEFAULT } from '../../src/notify/config.js';
 import { ServerMetrics } from '../../src/kernel/metrics.js';
 import { Catalog } from '../../src/proposals/catalog.js';

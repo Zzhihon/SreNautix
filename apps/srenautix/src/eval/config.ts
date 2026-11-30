@@ -6,7 +6,7 @@ import { alertMatcher, upgradeMatchers } from '../alerts/business-impact.js';
 import { readSecretFile } from '../kernel/files.js';
 import { NOTIFY_RULES_DEFAULT, notifyRules } from '../notify/config.js';
 import { logger } from '../kernel/log.js';
-import { NOVELTY_CONFIG_DEFAULT, noveltyConfig } from '../config/novelty.js';
+import { NOVELTY_CONFIG_DEFAULT, noveltyConfig } from '../stage-a/config.js';
 import { DEFAULT_BUDGET, type BudgetConfig } from '../llm/budget.js';
 import { resolveTimeouts, type ModelClass, type RouteTimeouts } from '../llm/timeouts.js';
 import type { ChatThinking } from '../llm/wire.js';
