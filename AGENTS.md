@@ -48,17 +48,18 @@ Alertmanager webhook ─► ingest ─► incident engine ─► stage A (determ
 | `stage-a` | Deterministic report from pack evidence cards |
 | `research` | Stage B: model research, disposition, conclusion ladder |
 | `llm`, `prompts`, `tools` | Model routes and sessions, prompt text, model-callable tools |
-| `skills`, `optimize` | Hot-pluggable skills and goal-driven optimization |
+| `skills`, `optimize` | Hot-pluggable skills; retired goal-driven optimization compatibility schema and migrations |
 | `scheduler` | Research admission queue |
+| `knowledge` | Operator-promoted and pack-curated incident knowledge cases |
 | `notify`, `channels` | Message composition, digests, storm control; Telegram and Feishu rendering |
 | `proposals`, `remediation`, `changes` | Proposal lifecycle (`ProposalService`), self-heal PRs, change correlation |
 | `github` | Issues and PRs through the GitHub App, coverage-gap issues |
 | `export`, `mcp`, `console-bff` | Incident export, MCP server, console backend |
 | `identity` | Local admin, OIDC, WebAuthn approvals, role bindings |
-| `eval`, `events` | Replay and eval candidates; outbox listeners |
-| `kernel` | Base layer: logging, metrics, HTTP app and errors, leader election, PostgreSQL pool, migrations, outbox, data corrections. A lint rule forbids it to import anything outside `apps/srenautix/src/kernel` |
-| `api`, `config` | HTTP routes of the server roles; zod config schemas |
-| `roles` | Process assembly: `apps/srenautix/src/roles/server.ts` wires every module |
+| `eval`, `events`, `audit` | Replay and eval candidates; outbox listeners; governance audit chain verification CLI |
+| `kernel` | Base layer: logging, metrics, HTTP app and errors, leader election, PostgreSQL pool, migrations, outbox, data corrections, redaction, OpenAPI validation. ESLint and `apps/srenautix/test/unit/architecture-boundaries.test.ts` enforce the strict layered DAG (ADR 0213) |
+| `api`, `config` | HTTP routes of the server roles; `apps/srenautix/src/config/server.ts` composes per-module `config.ts` schemas |
+| `roles` | Process assembly: `apps/srenautix/src/roles/server.ts` wires domain `wire.ts` modules |
 
 ## Sources of truth
 
@@ -66,7 +67,7 @@ Alertmanager webhook ─► ingest ─► incident engine ─► stage A (determ
 |---|---|---|
 | API and shared types | `contract/openapi.yaml`, `contract/schemas` | Bump the version in `contract/VERSION`, `contract/openapi.yaml` (`info.version`) and `packages/contract/package.json`; run `pnpm contract:gen` |
 | Gateway CRD, admission policy, test vectors | Go types in `internal/spoke/gateway/execution` | `make gateway-generate`; never edit `contract/gateway/v1/crd` by hand |
-| Server config keys | The owning module's `config.ts` (`apps/srenautix/src/notify/config.ts`, `apps/srenautix/src/changes/config.ts`, `apps/srenautix/src/detectors/config.ts`, `apps/srenautix/src/optimize/config.ts`, `apps/srenautix/src/skills/config.ts`); other sections in `apps/srenautix/src/config/server.ts`, which only composes | Add the Helm value, its mapping in `_config.tpl` and a helm unittest |
+| Server config keys | The owning module's `config.ts` (for example `apps/srenautix/src/notify/config.ts`, `apps/srenautix/src/stage-a/config.ts`, `apps/srenautix/src/ingest/config.ts`, `apps/srenautix/src/identity/config.ts`, `apps/srenautix/src/changes/config.ts`); `apps/srenautix/src/config/server.ts` only composes and checks cross-module invariants | Add the Helm value, its mapping in `_config.tpl` and a helm unittest |
 | Database schema | the module's `migrations.ts` | Migrations only add schema (ADR 0176); rewrite rows in a data correction listed in `apps/srenautix/src/roles/server-schema.ts` |
 | Console text | `packages/ui/src/i18n/zh-CN.json` and `en.json` | `rg` the old text in `web/console/e2e` and update the assertions |
 | Test backend versions | `packages/integration-sdk/backends.json` | CI caches `.scratch/backends` by the file hash |
