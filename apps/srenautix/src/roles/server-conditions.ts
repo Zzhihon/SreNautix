@@ -1,5 +1,18 @@
-import type { ChangeSourceStatus } from '../changes/service.js';
-import type { Observed } from '../kernel/store/conditions.js';
+import type pg from 'pg';
+import type { ChangesService, ChangeSourceStatus } from '../changes/service.js';
+import type { ServerConfig } from '../config/server.js';
+import type { IssueService } from '../github/issues.js';
+import { issueFailures } from '../github/wire.js';
+import type { IngestService } from '../ingest/service.js';
+import type { IngestReconcileState } from '../ingest/wire.js';
+import { parseDuration } from '../kernel/files.js';
+import type { Loops } from '../kernel/loops.js';
+import type { ServerMetrics } from '../kernel/metrics.js';
+import { ConditionPublisher, type Observed } from '../kernel/store/conditions.js';
+import { expireSpokeConditions } from '../kernel/store/spoke-conditions.js';
+import type { Scheduler } from '../scheduler/admission.js';
+import type { SkillService } from '../skills/service.js';
+import type { EvidenceSource, PackRuntime } from '../stage-a/packs.js';
 
 export interface ServerObservations {
   ingestSources: Array<{ id: string; lastReceivedAt: Date | null }>;
@@ -201,4 +214,97 @@ export function workerRouteConditions(r: {
     reason: r.usable === false ? 'EgressPolicyNoRoute' : 'EgressPolicy',
     message: `${d.message || `路由 ${d.id} 被出站策略禁用（${d.reason}）`}，该路由不会被调用${tail}`,
   }));
+}
+
+export interface ServerConditionLoopDeps {
+  pool: pg.Pool;
+  config: ServerConfig;
+  startedAt: Date;
+  ingest: IngestService;
+  reconcile: IngestReconcileState;
+  evidenceSource: EvidenceSource;
+  changes: ChangesService;
+  packs: PackRuntime;
+  skills: SkillService;
+  scheduler: Scheduler;
+  issues: IssueService | null;
+  degraded: () => boolean;
+  auditStatus: () => { sink: 's3' | 'pg'; lagSeconds: number };
+  metrics: ServerMetrics;
+  loops: Loops;
+}
+
+/** 启动 server 与代管 worker 路由的状态条件定期评估发布循环。 */
+export function wireServerConditionLoop(d: ServerConditionLoopDeps): void {
+  const { pool, config: c } = d;
+  const conditions = new ConditionPublisher(pool, 'server', c.cluster_id, d.metrics);
+  const workerConditions = new ConditionPublisher(pool, 'worker', c.cluster_id, d.metrics);
+
+  d.loops.every(
+    15_000,
+    async () => {
+      const srcs = await pool.query<{ source_id: string; last_received_at: Date }>(
+        'SELECT source_id, last_received_at FROM server.ingest_sources',
+      );
+      const fails = await pool.query<{ channel: string; last_error: string }>(
+        // 放弃的消息内容（ADR 0145）不再重试，不算投递失败
+        'SELECT channel, max(last_error) AS last_error FROM server.notify_messages WHERE last_error IS NOT NULL AND delivered_hash IS DISTINCT FROM desired_hash AND abandoned_at IS NULL AND attempts >= 3 GROUP BY channel',
+      );
+      // 放弃投递的消息内容（ADR 0173）：最近 1 小时内放弃的，按渠道
+      const abandoned = await pool.query<{ channel: string; messages: number; reasons: string[] }>(
+        `SELECT channel, count(*)::int AS messages, array_agg(DISTINCT abandoned_reason ORDER BY abandoned_reason) AS reasons
+           FROM server.notify_messages WHERE abandoned_at > now() - interval '1 hour' GROUP BY channel`,
+      );
+      const restored = await pool.query<{ v: string | null }>(
+        "SELECT value #>> '{}' AS v FROM server.system_state WHERE key = 'restored_at'",
+      );
+      const frozen = await pool.query<{ cluster_id: string }>(
+        'SELECT cluster_id FROM server.spoke_status WHERE conditions @> \'[{"type":"Freeze","status":"True"}]\'',
+      );
+      await conditions.publish([
+        ...d.skills.conditions(),
+        ...serverConditions({
+          ingestSources: c.ingest.sources.map((s) => ({
+            id: s.id,
+            lastReceivedAt: srcs.rows.find((x) => x.source_id === s.id)?.last_received_at ?? null,
+          })),
+          silenceThresholdMs: parseDuration('ingest.silence_threshold', c.ingest.silence_threshold),
+          lastWatchdogAt: d.ingest.lastWatchdogAt,
+          reconcile: {
+            enabled: d.reconcile.enabled,
+            lastAt: srcs.rows.find((x) => x.source_id === 'reconcile')?.last_received_at ?? d.ingest.lastReconcileAt,
+          },
+          startedAt: d.startedAt,
+          reconcileOk: d.reconcile.ok(),
+          // 标签档案按需重新探测（失败时每 60 秒、成功时每小时）
+          evidenceDatasourceError: await d.evidenceSource.dataSource(Date.now()).then(() => d.evidenceSource.error),
+          changeSources: await d.changes.statuses(),
+          packFailures: d.packs.failures,
+          packsDisabled: d.packs.set.disabled,
+          degraded: d.degraded(),
+          storm: d.scheduler.stormMode,
+          budgetRatio: d.scheduler.budgetRatio,
+          audit: {
+            ...d.auditStatus(),
+            thresholdSeconds: parseDuration('audit.export_lag_threshold', c.audit.export_lag_threshold) / 1000,
+          },
+          channelFailures: [
+            ...fails.rows.map((f) => ({ channel: f.channel, error: f.last_error })),
+            ...(d.issues ? await issueFailures(pool) : []),
+          ],
+          notifyAbandoned: abandoned.rows,
+          restoredAt: restored.rows[0]?.v ? new Date(restored.rows[0].v) : null,
+          frozenClusters: frozen.rows.map((x) => x.cluster_id),
+          now: new Date(),
+        }),
+      ]);
+      await workerConditions.publish(workerRouteConditions(d.scheduler.modelRoutes()));
+      await expireSpokeConditions(
+        pool,
+        parseDuration('topology.reader_offline_after', c.topology.reader_offline_after),
+        { clusterId: c.cluster_id, usesReader: c.topology.source === 'reader' },
+      );
+    },
+    '状态条件',
+  );
 }

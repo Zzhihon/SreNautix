@@ -236,3 +236,28 @@ export async function markAlertmanagerSeen(c: Queryable, alertIds: readonly stri
   );
   return r.rowCount ?? 0;
 }
+
+/**
+ * 被抑制的告警：告警源静默的（silenced），或命中状态库里的抑制规则（matchers 是标签等值条件，全部满足的告警被抑制），
+ * 只影响 SreNautix 自己的消息与研判。告警源的抑制规则（inhibited）不算：它说明另一条触发中的告警能解释这条告警。
+ * 返回 alert_id → 抑制的原因：最早创建的命中规则的 reason，只被告警源静默时为“告警源静默”
+ */
+export async function suppressedAlerts(
+  c: pg.PoolClient | pg.Pool | Queryable,
+  clusterId: string,
+  ids: string[],
+): Promise<Map<string, string>> {
+  if (!ids.length) {
+    return new Map();
+  }
+  const r = await c.query<{ alert_id: string; rule: string | null }>(
+    `SELECT a.alert_id, (SELECT s.reason FROM server.suppressions s
+                          WHERE s.cluster_id = $1 AND s.expires_at > now() AND a.labels @> s.matchers
+                          ORDER BY s.created_at LIMIT 1) AS rule
+       FROM server.alert_state a
+      WHERE a.alert_id = ANY($2::text[]) AND (a.suppressed = 'silenced' OR EXISTS (
+        SELECT 1 FROM server.suppressions s WHERE s.cluster_id = $1 AND s.expires_at > now() AND a.labels @> s.matchers))`,
+    [clusterId, ids],
+  );
+  return new Map(r.rows.map((x) => [x.alert_id, x.rule ?? '告警源静默']));
+}
