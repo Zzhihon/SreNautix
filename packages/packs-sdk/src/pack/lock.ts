@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto';
 import { assertValid, type PackLock } from '@srenautix/contract';
 import canonicalize from 'canonicalize';
-import type { LoadedLayer } from './layers.js';
 import { packDigest, type LoadedPack } from './load.js';
 
 export class PackLockMismatch extends Error {
@@ -14,7 +13,7 @@ export class PackLockMismatch extends Error {
   }
 }
 
-export function computeLock(packs: LoadedPack[], layers: LoadedLayer[]): PackLock {
+export function computeLock(packs: LoadedPack[], layers: readonly { path: string; sha256: string }[]): PackLock {
   const lock: PackLock = {
     api_version: 'srenautix.io/pack-lock/v1',
     packs: [...packs]

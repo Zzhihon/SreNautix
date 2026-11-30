@@ -9,7 +9,7 @@ import { ButtonSigner } from '../../src/channels/feishu/render.js';
 import { identityTrack } from '../../src/identity/migrations.js';
 import { ServerMetrics } from '../../src/kernel/metrics.js';
 import { NotifyEngine } from '../../src/notify/engine.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
 import { Interactions, NOT_LINKED_TEXT } from '../../src/notify/interactions.js';
 import { incidentTrack } from '../../src/incident/migrations.js';
 import { notifyTrack } from '../../src/notify/migrations.js';

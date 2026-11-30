@@ -6,7 +6,7 @@ import {
   isHealthy,
   replaceSpokeConditions,
   stripType,
-} from '../../src/console-bff/spoke-conditions.js';
+} from '../../src/kernel/store/spoke-conditions.js';
 import { proposalsTrack } from '../../src/proposals/migrations.js';
 import { migrateExpand } from '../../src/kernel/store/migrate.js';
 import { storeTrack } from '../../src/kernel/store/migrations.js';

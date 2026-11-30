@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cnIdChecksumOk, findSecrets, luhnOk, redactText, stripEnvLiterals } from '../../src/llm/redact.js';
+import { cnIdChecksumOk, findSecrets, luhnOk, redactText, stripEnvLiterals } from '../../src/kernel/redact.js';
 
 interface Corpus {
   carriers: string[];

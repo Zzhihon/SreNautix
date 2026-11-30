@@ -9,7 +9,7 @@ import {
 } from '@srenautix/contract';
 import { logger } from '../kernel/log.js';
 import { dailyGate, type BudgetConfig } from '../llm/budget.js';
-import { REDACTION_VERSION } from '../llm/redact.js';
+import { REDACTION_VERSION } from '../kernel/redact.js';
 import type { ModelLayer } from '../llm/session.js';
 import type { NewEvent } from '../kernel/store/outbox.js';
 import type { Tool } from '../tools/box.js';
@@ -22,7 +22,7 @@ import {
 } from './controller.js';
 import { HubError, type ClaimedTask, type HubClient, type TaskContext } from './hub.js';
 import { HubQueryRunner } from './hub-query.js';
-import type { WorkerMetrics } from './metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import type { Language } from '../prompts/index.js';
 import type { WorkerStore } from './store.js';
 import type { ResearchCase, Subgraph } from './types.js';

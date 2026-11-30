@@ -1,5 +1,5 @@
 import { globToRegExp, type RepoCommit, type RepoReader } from '@srenautix/packs-sdk';
-import { GitHubError, type GitHubApp } from '../github/app.js';
+import { GitHubError, type GitHubApp } from './app.js';
 
 /**
  * 修复模板读取仓库的 GitHub REST 实现（ADR 0103、0108）：server 镜像里没有 git（ADR 0096），按 GitHub App 的安装令牌只读访问。

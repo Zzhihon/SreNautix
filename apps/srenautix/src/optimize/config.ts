@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { validatorFor, type AnchorKind, type CodeLayout } from '@srenautix/contract';
-import { pgReadConnection } from '../shared/pg-connection.js';
+import { pgReadConnection } from '../kernel/config-schema.js';
 
 export { pgReadConnection };
 

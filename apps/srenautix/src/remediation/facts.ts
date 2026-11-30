@@ -1,8 +1,7 @@
 import type { Alert, ComponentType, EvidenceResult, Incident, TopologyEdge } from '@srenautix/contract';
 import { matchTypeByName, NAMESPACE_KIND, sameKind, tryNodeKey } from '@srenautix/core';
 import { applicableRemediations, type PackSet, type RemediationContext } from '@srenautix/packs-sdk';
-import type { AlertMatcher } from '../alerts/business-impact.js';
-import { matchesLabels } from '../notify/external.js';
+import { matchesLabelSet as matchesLabels, type AlertMatcher } from '../alerts/business-impact.js';
 import {
   hintOf,
   isLogicalComponent,

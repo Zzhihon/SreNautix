@@ -6,12 +6,11 @@ import { changesConfig } from '../changes/config.js';
 import { detectorsConfig } from '../detectors/config.js';
 import { notifyConfig } from '../notify/config.js';
 import { ConfigError, parseDuration } from '../kernel/files.js';
-import { DEFAULT_EXTERNAL_LABELS } from '@srenautix/core';
 import { DEFAULT_OPTIMIZATION, optimizationConfig } from '../optimize/config.js';
 import { DEFAULT_SKILLS, skillsConfig } from '../skills/config.js';
 import { NOVELTY_CONFIG_DEFAULT, noveltyConfig } from './novelty.js';
 import { upgradeMatchers } from '../alerts/business-impact.js';
-import { categoryRule } from '../alerts/category.js';
+import { ingestConfig } from '../ingest/config.js';
 import {
   DEFAULT_KUBE_WARNING_REASONS,
   KUBE_EVENT_FORMAT_NAMES,
@@ -20,56 +19,13 @@ import {
 } from '../export/kube-events.js';
 import { logger } from '../kernel/log.js';
 
+export type { IngestSourceConfig } from '../ingest/config.js';
+
 // Kubernetes 事件日志的一个字段：line 为解析器从日志行取的字段（json 的路径如 involvedObject.kind，logfmt 的键），
 // label 为日志流标签
 const kubeEventField = z.union([
   z.object({ line: z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]*$/) }).strict(),
   z.object({ label: z.string().regex(LOKI_LABEL_NAME) }).strict(),
-]);
-
-const ingestSource = z.discriminatedUnion('kind', [
-  z
-    .object({
-      id: z.string().min(1),
-      kind: z.literal('alertmanager'),
-      token_file: path,
-      cluster_id: clusterId.optional(),
-    })
-    .strict(),
-  z
-    .object({ id: z.string().min(1), kind: z.literal('grafana'), token_file: path, cluster_id: clusterId.optional() })
-    .strict(),
-  z
-    .object({
-      id: z.string().min(1),
-      kind: z.literal('nightingale'),
-      token_file: path,
-      cluster_id: clusterId.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      id: z.string().min(1),
-      kind: z.literal('generic'),
-      token_file: path,
-      cluster_id: clusterId.optional(),
-      // JSONPath 映射：alerts 选出告警数组，其余字段相对每个告警求值
-      mapping: z
-        .object({
-          alerts: z.string().min(1),
-          alertname: z.string().min(1),
-          status: z.string().min(1),
-          firing_value: z.string().default('firing'),
-          starts_at: z.string().min(1),
-          ends_at: z.string().optional(),
-          labels: z.string().optional(),
-          annotations: z.string().optional(),
-          severity: z.string().optional(),
-          generator_url: z.string().optional(),
-        })
-        .strict(),
-    })
-    .strict(),
 ]);
 
 /**
@@ -171,43 +127,7 @@ export const serverConfigSchema = z
     worker: z.object({ url, token_file: path }).strict().optional(),
     // 各集群 gateway 的生效策略（Git 挂载，与 gateway 同一份内容）
     policies_dir: path.optional(),
-    ingest: z
-      .object({
-        sources: z.array(ingestSource).default([]),
-        // 带这个标签的告警是 SreNautix 自身的元告警，接入时丢弃（DESIGN §11）
-        self_label: z.string().default('srenautix_self'),
-        silence_threshold: duration.default('10m'),
-        watchdog_alertname: z.string().default('Watchdog'),
-        // Prometheus 的 external labels：Alertmanager 收到的告警带着它们，规则引擎的 ALERTS 不带。计算告警身份与指纹时
-        // 去掉，webhook 与对账两条入口才能认出同一条告警（ADR 0117）
-        external_labels: z.array(z.string().min(1)).default([...DEFAULT_EXTERNAL_LABELS]),
-        // 告警类别的规则表（ADR 0183）：告警没有合法的 srenautix_category 标签、命中的告警目录条目也没有声明 category 时，
-        // 取第一条命中的规则（匹配器写法同 ADR 0166）的类别；都不命中为 unclassified
-        category_rules: z.array(categoryRule).default([]),
-        reconcile: z
-          .object({
-            enabled: z.boolean().default(true),
-            interval: duration.default('60s'),
-            // 两轮完整对账之间读 Alertmanager 补写新增告警的间隔（ADR 0160）：只读 Alertmanager，不读状态库与规则引擎；
-            // 0s 关闭；需要 alertmanager_url
-            additions_interval: duration.default('5s'),
-            alertmanager_url: url.optional(),
-            prometheus_url: url.optional(),
-            bearer_token_file: path.optional(),
-          })
-          .strict()
-          .default({ enabled: true, interval: '60s', additions_interval: '5s' }),
-      })
-      .strict()
-      .default({
-        sources: [],
-        self_label: 'srenautix_self',
-        silence_threshold: '10m',
-        watchdog_alertname: 'Watchdog',
-        external_labels: [...DEFAULT_EXTERNAL_LABELS],
-        category_rules: [],
-        reconcile: { enabled: true, interval: '60s', additions_interval: '5s' },
-      }),
+    ingest: ingestConfig,
     // dirs 下的每个子目录是一个领域包；only 不填时加载除 `_` 开头（示例包）与 disabled 以外的全部包；oci 中的包总是加载
     packs: z
       .object({
@@ -577,8 +497,6 @@ export function opsRepositories(c: ServerConfig): string[] {
     ...(c.topology.override_pr ? [c.topology.override_pr.repo] : []),
   ];
 }
-export type IngestSourceConfig = z.infer<typeof ingestSource>;
-
 export function loadServerConfig(path: string): ServerConfig {
   let raw: unknown;
   try {

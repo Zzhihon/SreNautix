@@ -1,4 +1,4 @@
-import type { AlertCatalogEntry, AlertClassification, EntityRef } from '@srenautix/contract';
+import type { AlertCatalogEntry, AlertClassification, EntityRef, Severity } from '@srenautix/contract';
 import {
   alertEntityCandidate,
   classifyAlert,
@@ -8,8 +8,28 @@ import {
   type AlertCatalog,
 } from '@srenautix/core';
 import type { ServiceResolution } from '@srenautix/packs-sdk/business';
-import type { RawAlert } from '../ingest/normalize.js';
 import { NO_SERVICE, type ServiceSubject } from './service.js';
+
+/** 接入层的一个告警实例（尚未分类与解析实体）。 */
+export interface RawAlert {
+  source: 'alertmanager' | 'grafana' | 'nightingale' | 'generic' | 'reconcile' | 'detector';
+  labels: Record<string, string>;
+  annotations: Record<string, string>;
+  severity: Severity;
+  status: 'firing' | 'resolved';
+  suppressed: 'none' | 'silenced' | 'inhibited';
+  startsAt: Date;
+  endsAt: Date | null;
+  generatorUrl: string | null;
+  fingerprint: string;
+  alertname: string;
+  /**
+   * 这次在 Alertmanager 中看到这个告警的时刻（ADR 0165）：Alertmanager 或 Grafana 的 webhook 到达、完整对账或快速轮询
+   * 读到 Alertmanager 的活动告警、reader 快照的读取时刻。不来自 Alertmanager 的告警（规则引擎的 ALERTS_FOR_STATE、
+   * 夜莺、通用 webhook、集群状态检测器）为 null
+   */
+  alertmanagerSeenAt: Date | null;
+}
 
 /** 逻辑组件的 kind：不对应 Kubernetes 对象，与领域包告警目录里的 `kind: component` 相同 */
 export const LOGICAL_KIND = 'component';

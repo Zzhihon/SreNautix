@@ -14,7 +14,7 @@ import { resolveTimeouts } from '../../src/llm/timeouts.js';
 import type { LlmRequest } from '../../src/llm/types.js';
 import { toChatParams, type ChatThinking } from '../../src/llm/wire.js';
 import { workerConfigSchema } from '../../src/research/config.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { fixture, ReplayServer } from '../support/llm-fixtures.js';
 
 // 路由的 thinking 设置（ADR 0158）：thinking: disabled 时每个 Chat 请求体都带 thinking: {type: "disabled"}，

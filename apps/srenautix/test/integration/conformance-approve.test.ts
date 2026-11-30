@@ -19,7 +19,7 @@ import { webhookSecretMatches, WEBHOOK_SECRET_HEADER } from '../../src/channels/
 import { parseServerConfig } from '../../src/config/server.js';
 import { ChatLinks, upsertUser } from '../../src/identity/chat-links.js';
 import { hashPassword } from '../../src/identity/password.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
 import { buildServer, type ServerHandle } from '../../src/roles/server.js';
 import { serverTracks } from '../../src/roles/server-schema.js';
 import { migrateExpand } from '../../src/kernel/store/migrate.js';

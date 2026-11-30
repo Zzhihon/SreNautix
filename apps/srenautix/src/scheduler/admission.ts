@@ -3,7 +3,10 @@ import { REASON_CODES, type FeedbackReasonCode, type Incident, type ReasonGroupC
 import type pg from 'pg';
 import { isBusinessImpact, type AlertMatcher } from '../alerts/business-impact.js';
 import { headlineMember } from '../incident/headline.js';
+import type { ResearchReason } from '../incident/pipeline.js';
 import { writeReason, writeRuleOnly } from '../incident/reasons.js';
+
+export type { ResearchReason } from '../incident/pipeline.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import { appendEvents } from '../kernel/store/outbox.js';
@@ -82,17 +85,6 @@ export function evaluateBenignPattern(
   }
   return activeAlertnames.every((name) => confirmedAlertnames.has(name));
 }
-
-export type ResearchReason =
-  | 'new_incident'
-  | 'fingerprint_changed'
-  | 'root_changed'
-  | 'severity_raised'
-  | 'feedback'
-  | 'manual'
-  | 'model_recovered'
-  | 'resumed'
-  | 'reopened';
 
 /** 按新事件排队的触发原因：重开的事件（ADR 0132）与新事件同等优先，准入规则（预算、风暴、每事件上限）相同（ADR 0135） */
 const NEW_INCIDENT_REASONS: ReadonlySet<ResearchReason> = new Set(['new_incident', 'reopened']);

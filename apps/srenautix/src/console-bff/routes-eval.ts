@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { badRequest, notFound } from '../kernel/errors.js';
-import { checkBody, openapiValidator } from '../api/openapi-schemas.js';
+import { checkBody, openapiValidator } from '../kernel/openapi.js';
 import type { Auth } from '../identity/auth.js';
 import type { CandidateState, EvalCandidateConfirm, EvalCandidates } from '../proposals/candidates.js';
 import { incidentTarget } from '../incident/target.js';

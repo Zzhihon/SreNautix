@@ -4,14 +4,13 @@ import type { TopologyEdge, TopologyEvent, TopologyNode } from '@srenautix/contr
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { HttpError } from '../kernel/errors.js';
-import { replaceSpokeConditions } from '../console-bff/spoke-conditions.js';
+import { replaceSpokeConditions } from '../kernel/store/spoke-conditions.js';
 import type { Auth } from '../identity/auth.js';
 import { logger } from '../kernel/log.js';
 import { tx, type Queryable } from '../kernel/store/pool.js';
 import { ReaderProtocol } from './protocol.js';
 import { edgeKey, sameContent, type TopologyChange, type TopologyStore } from './store.js';
-import type { ObjectHealth } from '../detectors/health.js';
-import { redactText } from '../llm/redact.js';
+import { redactText } from '../kernel/redact.js';
 
 /** 协议错误：响应体为 Problem {code, message}。 */
 class Problem extends Error {
@@ -255,6 +254,21 @@ export class ReaderClock {
 /** 处理函数返回它时回应 204 */
 const NO_CONTENT = Symbol('no-content');
 
+export interface ReaderObjectHealth {
+  key: string;
+  kind: string;
+  namespace: string | null;
+  name: string;
+  uid: string | null;
+  state: 'pod_pending' | 'pod_init' | 'crash_loop' | 'rollout_stalled' | 'pdb_blocking' | 'job_failed';
+  since: string;
+  reason: string;
+  message: string;
+  owner: string | null;
+  targets?: string[];
+  details?: Record<string, string | number>;
+}
+
 export interface ReaderRouteDeps {
   pool: pg.Pool;
   auth: Auth;
@@ -266,7 +280,7 @@ export interface ReaderRouteDeps {
   onAlertSnapshot(clusterId: string, snapshot: AlertReconcileSnapshot): Promise<void>;
   /** 集群状态检测器的对象状态上报（ADR 0105）；检测器关闭时为 null，上报照常接受、不处理 */
   onHealth?:
-    ((clusterId: string, objects: ObjectHealth[], complete: boolean, observedAt: Date) => Promise<void>) | null;
+    ((clusterId: string, objects: ReaderObjectHealth[], complete: boolean, observedAt: Date) => Promise<void>) | null;
 }
 
 interface Cursor {
@@ -558,7 +572,7 @@ export function registerReaderRoutes(app: FastifyInstance, deps: ReaderRouteDeps
   app.post(
     '/v1/spoke/reader/health',
     handle(async (clusterId, req) => {
-      const b = body<{ reader_id: string; observed_at: string; complete: boolean; objects: ObjectHealth[] }>(
+      const b = body<{ reader_id: string; observed_at: string; complete: boolean; objects: ReaderObjectHealth[] }>(
         req,
         protocol.component('ReaderHealth'),
       );

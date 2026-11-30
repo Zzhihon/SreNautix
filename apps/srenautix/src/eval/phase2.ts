@@ -12,7 +12,7 @@ import type { ModelLayer } from '../llm/session.js';
 import { ServerMetrics } from '../kernel/metrics.js';
 import { Catalog, DEFAULT_CATALOG_PATH } from '../proposals/catalog.js';
 import type { QueryRunner } from '../research/checks.js';
-import type { WorkerMetrics } from '../research/metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import type { Language } from '../prompts/index.js';
 import { noveltyOptions } from '../config/novelty.js';
 import { isRoutine } from '../stage-a/novelty.js';

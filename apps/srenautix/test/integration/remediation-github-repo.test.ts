@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GitHubApp } from '../../src/github/app.js';
-import { GitHubRepoReader } from '../../src/remediation/github-repo.js';
+import { GitHubRepoReader } from '../../src/github/repo-reader.js';
 import { FakeGitHub } from '../support/github.js';
 
 // 修复模板读取仓库的 GitHub REST 实现（ADR 0108）：基准提交固定在第一次 head()；目录展开 glob；文件历史读出各提交时的内容；只发 GET

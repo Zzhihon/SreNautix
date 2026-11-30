@@ -8,7 +8,7 @@ import { CaseStore } from '../../src/eval/store.js';
 import type { ModelLayer } from '../../src/llm/session.js';
 import type * as Controller from '../../src/research/controller.js';
 import type { ResearchRunResult } from '../../src/research/controller.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { writeSeedFixture } from '../support/seed-fixture.js';
 
 // 评测框架的兜底：阶段 B 抛出没有被归类的异常（例如 SDK 的 SyntaxError: malformed server-sent event JSON）时，

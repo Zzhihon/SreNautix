@@ -10,7 +10,7 @@ import {
 } from '../../src/changes/pending-sync.js';
 import { deriveRetirements, RETIRE_STEP_MS, type RetireContext, type RetireSeries } from '../../src/changes/retire.js';
 import { composeMessage } from '../../src/notify/compose.js';
-import { issueMarkdown } from '../../src/notify/markdown.js';
+import { issueMarkdown } from '../../src/kernel/markdown.js';
 import { incidentBook } from '../../src/research/incident.js';
 import { judgeLadder } from '../../src/research/ladder.js';
 import { Ledger } from '../../src/research/ledger.js';

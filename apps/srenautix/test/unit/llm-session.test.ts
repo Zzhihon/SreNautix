@@ -7,7 +7,7 @@ import { buildRuntimes, partitionRoutes } from '../../src/llm/routes.js';
 import { classifyError, DOMAIN_PROBE, ModelLayer, type LlmCallRecord } from '../../src/llm/session.js';
 import { resolveTimeouts, type RouteTimeouts } from '../../src/llm/timeouts.js';
 import type { LlmRequest, Segment } from '../../src/llm/types.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { fixture, ReplayServer } from '../support/llm-fixtures.js';
 
 const P = 'llamacpp-qwen3-1.7b';

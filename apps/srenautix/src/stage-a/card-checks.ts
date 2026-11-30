@@ -1,8 +1,15 @@
 import type { ComponentType, EvidenceResult, Incident } from '@srenautix/contract';
 import { sameKind } from '@srenautix/core';
 import { applyCheckArgs, checkArgsSchema, type CardEntry, type PackSet } from '@srenautix/packs-sdk';
-import type { CheckTemplate } from '../research/types.js';
 import { parseStoredKey } from '../topology/keys.js';
+
+/** 区分性检查可用的查询模板（领域包 signals.yaml 的 templates，以及卡片检查）。 */
+export interface CheckTemplate {
+  id: string;
+  description: string;
+  /** 参数的 JSON Schema（可移植子集） */
+  args: Record<string, unknown>;
+}
 
 /**
  * 卡片即检查（ADR 0116）：已加载领域包里证据链的卡，只要 applies_to 的 kind 与研判子图中某个组件相同（sameKind），

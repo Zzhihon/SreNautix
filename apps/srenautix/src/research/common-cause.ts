@@ -1,7 +1,11 @@
-import type { EvidenceControlResult } from '@srenautix/contract';
+import type { ConclusionLevel, EvidenceControlResult } from '@srenautix/contract';
 import type { CardEntry, EvidenceBook } from './evidence.js';
-import type { LadderResult } from './ladder.js';
-import type { LedgerEntry } from './ledger.js';
+
+export interface CommonCauseHypothesis {
+  id: string;
+  rootComponent: string;
+  rule?: unknown;
+}
 
 // 共因约束（ADR 0179）：假设把根因放在故障对象之外的组件上（例如共享的入口或出口），而故障对象的异常卡声明了对照对象
 // （controls）时，假设必须由对照结果支持。约束只读 EvidenceResult.controls.results，与对照对象的选择方式无关：
@@ -20,7 +24,7 @@ export interface ControlCheck {
 const NONE: ControlCheck = { state: 'none', reason: null };
 
 /** 故障对象的卡：判为异常、带对照结果、实体是事件中有成员告警的组件，并且不是假设的根因本身 */
-function subjectCards(book: EvidenceBook, e: LedgerEntry): CardEntry[] {
+function subjectCards(book: EvidenceBook, e: CommonCauseHypothesis): CardEntry[] {
   const withAlerts = new Set(book.alertEntries.flatMap(([, m]) => (m.component !== null ? [m.component] : [])));
   return book.allCards.filter(
     (c) =>
@@ -45,7 +49,7 @@ function tally(results: readonly EvidenceControlResult[]): {
 }
 
 /** 假设的共因检验；规则判定的假设由领域包的规则确定，不在其中 */
-export function commonCauseCheck(book: EvidenceBook, e: LedgerEntry): ControlCheck {
+export function commonCauseCheck(book: EvidenceBook, e: CommonCauseHypothesis): ControlCheck {
   if (e.rule) {
     return NONE;
   }
@@ -72,7 +76,11 @@ export function commonCauseCheck(book: EvidenceBook, e: LedgerEntry): ControlChe
  * 按共因检验限制档位（ADR 0179）：对照证据不足时档位最高为 inconclusive。在规则判定改选之后、变更分级限制之后执行；
  * 档位已经低于 likely 时不变
  */
-export function controlCap(r: LadderResult, chosen: LedgerEntry | null, book: EvidenceBook): LadderResult {
+export function controlCap<T extends { level: ConclusionLevel; notes: string[] }>(
+  r: T,
+  chosen: CommonCauseHypothesis | null,
+  book: EvidenceBook,
+): T {
   if (!chosen || (r.level !== 'likely' && r.level !== 'evidence_consistent')) {
     return r;
   }

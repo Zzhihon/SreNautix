@@ -28,7 +28,7 @@ import {
   type RunCardInput,
   type SignalResolution,
 } from '@srenautix/packs-sdk';
-import { countHits, redactText } from '../llm/redact.js';
+import { countHits, redactText } from '../kernel/redact.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import type { EvidenceSource, PackRuntime } from './packs.js';

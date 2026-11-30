@@ -1,7 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto';
 import { validatorFor } from '@srenautix/contract';
-import canonicalize from 'canonicalize';
-import { visit } from 'jsonc-parser';
+import { canonical as canonicalJson, canonicalText as canonicalJsonText, JsonCanonError } from '../kernel/json.js';
 
 /**
  * 审批断言 v1（contract/gateway/v1，ADR 0020）的规范化、签发与校验。server 签发服务签名；
@@ -73,35 +72,25 @@ const fail = (code: string, msg: string) => new AssertionError(code, msg);
 
 /** 从 JSON 文本规范化；出现重复的键时失败（JCS 要求）。 */
 export function canonicalText(text: string): string {
-  const stack: Array<Set<string>> = [];
-  let dup: string | null = null;
-  visit(text, {
-    onObjectBegin: () => {
-      stack.push(new Set());
-    },
-    onObjectEnd: () => {
-      stack.pop();
-    },
-    onObjectProperty: (name) => {
-      const top = stack[stack.length - 1] as Set<string>;
-      if (top.has(name)) {
-        dup = name;
-      }
-      top.add(name);
-    },
-  });
-  if (dup !== null) {
-    throw fail('schema_invalid', `JSON 中有重复的键 ${dup}`);
+  try {
+    return canonicalJsonText(text);
+  } catch (e) {
+    if (e instanceof JsonCanonError) {
+      throw fail('schema_invalid', e.message);
+    }
+    throw e;
   }
-  return canonical(JSON.parse(text));
 }
 
 export function canonical(v: unknown): string {
-  const s = canonicalize(v);
-  if (s === undefined) {
-    throw fail('schema_invalid', '无法规范化的值');
+  try {
+    return canonicalJson(v);
+  } catch (e) {
+    if (e instanceof JsonCanonError) {
+      throw fail('schema_invalid', e.message);
+    }
+    throw e;
   }
-  return s;
 }
 
 export function sha256Prefixed(s: string | Buffer): string {

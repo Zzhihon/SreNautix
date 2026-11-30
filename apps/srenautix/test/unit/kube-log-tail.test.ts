@@ -1,6 +1,6 @@
 import type { CoreV1Api } from '@kubernetes/client-node';
 import { describe, expect, it } from 'vitest';
-import { finish, readLogTail } from '../../src/research/kube-tools.js';
+import { finish, readLogTail } from '../../src/kernel/kube-log.js';
 
 // 容器日志尾部的截断：最新的行在最后，截断时保留末尾（报错通常在那里）
 

@@ -3,6 +3,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { logger } from './kernel/log.js';
+import type { RoleArgs, RoleModule } from './roles/types.js';
+
+export type { RoleArgs, RoleModule } from './roles/types.js';
 
 /**
  * 同一镜像的三个角色与运维子命令：
@@ -17,15 +20,6 @@ import { logger } from './kernel/log.js';
  *
  * 每个角色的实现是 roles/<role>.js 的 run(argv)；worker 与 mcp 由 hub-worker 维护。
  */
-export interface RoleModule {
-  run(args: RoleArgs): Promise<void>;
-}
-
-export interface RoleArgs {
-  configPath: string;
-  serve: 'all' | 'api' | 'console';
-}
-
 const DEFAULT_CONFIG = '/etc/srenautix/config.yaml';
 
 const ROLES = ['server', 'worker', 'mcp'] as const;

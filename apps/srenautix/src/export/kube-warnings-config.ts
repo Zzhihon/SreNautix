@@ -3,7 +3,6 @@
 import type { LabelProfile, MetricsQueryRangeRequest, MetricsQueryResult } from '@srenautix/contract';
 import { LokiAdapter } from '@srenautix/integration-sdk';
 import { parseDuration } from '../kernel/files.js';
-import type { ServerConfig } from '../config/server.js';
 import { kubeEventsSource } from './kube-events.js';
 import { DEFAULT_GROUPING, type KubeWarningsDeps, type PlacementSource } from './kube-warnings.js';
 
@@ -11,8 +10,22 @@ import { DEFAULT_GROUPING, type KubeWarningsDeps, type PlacementSource } from '.
 const METRICS_TIMEOUT_MS = 60_000;
 const METRICS_MAX_SERIES = 5000;
 
+export interface KubeWarningsConfigInput {
+  datasources: {
+    prometheus: { dialect: 'promql' | 'metricsql' };
+    loki?: {
+      url: string;
+      bearer_token_file?: string;
+      ca_file?: string;
+      tenant?: string;
+      labels: { namespace: string; pod: string; container: string; cluster: string | null };
+      kube_events: Parameters<typeof kubeEventsSource>[0] & { max_series: number; timeout: string };
+    };
+  };
+}
+
 export function kubeWarningsDeps(
-  c: ServerConfig,
+  c: KubeWarningsConfigInput,
   ports: {
     metrics: {
       adapter: { queryRange(req: MetricsQueryRangeRequest): Promise<MetricsQueryResult> };

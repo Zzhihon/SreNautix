@@ -4,11 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { categoryOptions } from '../../src/alerts/category.js';
 import { HttpError } from '../../src/kernel/errors.js';
 import { parseServerConfig } from '../../src/config/server.js';
-import {
-  classificationConditions,
-  parseClassificationFilters,
-  rowCategories,
-} from '../../src/console-bff/incident-filters.js';
+import { classificationConditions, parseClassificationFilters, rowCategories } from '../../src/incident/filters.js';
 import type { IncidentRow } from '../../src/incident/read.js';
 import { classificationInputsFingerprint } from '../../src/incident/recategorize.js';
 import { ServerMetrics } from '../../src/kernel/metrics.js';

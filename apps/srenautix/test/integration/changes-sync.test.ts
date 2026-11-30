@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChangeSourceConfig } from '../../src/changes/config.js';
 import { changesInWindow, ChangesService } from '../../src/changes/service.js';
 import { parseServerConfig } from '../../src/config/server.js';
-import { serverConditions } from '../../src/console-bff/conditions.js';
+import { serverConditions } from '../../src/roles/server-conditions.js';
 import { GitHubApp } from '../../src/github/app.js';
 import { serverTracks } from '../../src/roles/server-schema.js';
 import { migrateExpand } from '../../src/kernel/store/migrate.js';

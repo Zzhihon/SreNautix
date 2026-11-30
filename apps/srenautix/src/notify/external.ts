@@ -12,9 +12,16 @@ import type {
 } from '@srenautix/contract';
 import { ACCESS_RELATIONS, displayKey, matchTypeByName, TopologyGraph, tryNodeKey } from '@srenautix/core';
 import type pg from 'pg';
-import { isBusinessImpact, matcherKeys, matchersText, type AlertMatcher } from '../alerts/business-impact.js';
+import {
+  isBusinessImpact,
+  matcherKeys,
+  matchersText,
+  matchesLabelSet as matchesLabels,
+  type AlertMatcher,
+} from '../alerts/business-impact.js';
+
+export { matchesLabelSet as matchesLabels } from '../alerts/business-impact.js';
 import { parseStoredKey } from '../topology/keys.js';
-import type { ComposeInput } from './compose.js';
 
 // 外部上游的周期汇总（ADR 0147）：根因是集群之外的上游（领域包声明 external 的组件类型，例如模型服务方 provider 与 model，
 // 或配置列出的逻辑组件）的事件不逐条即时推送、不逐条开 issue，每个周期（默认整点、1 小时）发一条汇总。
@@ -173,23 +180,8 @@ export interface Classification {
   impact: ImpactSignal[];
 }
 
-/** 标签条件：每个键都有，且取值在列出的值中；条件为空时不命中 */
-export function matchesLabels(
-  labels: Readonly<Record<string, string | undefined>>,
-  m: Readonly<Record<string, readonly string[]>>,
-): boolean {
-  const keys = Object.keys(m);
-  return (
-    keys.length > 0 &&
-    keys.every((k) => {
-      const v = labels[k];
-      return v !== undefined && (m[k] ?? []).includes(v);
-    })
-  );
-}
-
 /**
- * 分类用到的报告输入：ComposeInput 的子集。重建评测按每次运行的研判结论构造（ADR 0175），研判只需要状态与结论选中的根因
+ * 分类用到的报告输入：ClassifyInput 的子集。重建评测按每次运行的研判结论构造（ADR 0175），研判只需要状态与结论选中的根因
  */
 export interface ClassifyInput {
   incident: Incident;
@@ -429,16 +421,16 @@ export class ExternalRoots {
    * 归入 late：触发次数按它们所属的上一时段计，恢复情况按本时段结束时计
    */
   async window(
-    inputs: readonly ComposeInput[],
+    inputs: readonly ClassifyInput[],
     from: Date,
     to: Date,
     prior: { from: Date; considered: ReadonlySet<string> } | null,
   ): Promise<ExternalWindowStats> {
     const cls = await this.classify(inputs);
-    const startedAt = (i: ComposeInput) => Date.parse(i.incident.first_firing_at);
-    const inWindow = (i: ComposeInput) =>
+    const startedAt = (i: ClassifyInput) => Date.parse(i.incident.first_firing_at);
+    const inWindow = (i: ClassifyInput) =>
       startedAt(i) < to.getTime() && (!i.incident.ended_at || Date.parse(i.incident.ended_at) >= from.getTime());
-    const isLate = (i: ComposeInput) =>
+    const isLate = (i: ClassifyInput) =>
       prior !== null &&
       startedAt(i) >= prior.from.getTime() &&
       startedAt(i) < from.getTime() &&
@@ -503,8 +495,8 @@ export class ExternalRoots {
 
   /** 按事件的先后找第一个与信号相关的外部上游事件：它的根因与依据 */
   private async firstRelevant(
-    ext: readonly ComposeInput[],
-    judge: (u: ComposeInput) => Promise<ImpactBasis | null> | null,
+    ext: readonly ClassifyInput[],
+    judge: (u: ClassifyInput) => Promise<ImpactBasis | null> | null,
   ): Promise<{ upstream: string; basis: ImpactBasis } | null> {
     const ordered = [...ext].sort(
       (a, b) => Date.parse(a.incident.first_firing_at) - Date.parse(b.incident.first_firing_at),
@@ -526,7 +518,7 @@ const rank = (s: string): number => ({ critical: 3, warning: 2, info: 1 })[s] ??
  * 否则取最后一个事件的恢复时间）。未恢复的在前，再按严重度、触发次数
  */
 function groupRoots(
-  ext: readonly ComposeInput[],
+  ext: readonly ClassifyInput[],
   cls: ReadonlyMap<string, Classification>,
   from: Date,
   to: Date,
@@ -584,7 +576,7 @@ function groupRoots(
 }
 
 /** 根因上的关键数值：根因自己的卡，异常的在前，最多 2 张有主值的；根因上没有时取任意对象上异常的卡 */
-function valuesOf(i: ComposeInput, root: string): ExternalRootStat['values'] {
+function valuesOf(i: ClassifyInput, root: string): ExternalRootStat['values'] {
   const withValue = (i.stageA?.cards ?? []).filter((c) => c.value !== null && c.verdict !== 'undeterminable');
   const on = withValue.filter(
     (c) => (c.entity ? tryNodeKey(c.entity.kind, c.entity.namespace, c.entity.name) : null) === root,

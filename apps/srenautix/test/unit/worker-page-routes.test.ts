@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { validatorFor } from '@srenautix/contract';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openapiValidator } from '../../src/api/openapi-schemas.js';
+import { openapiValidator } from '../../src/kernel/openapi.js';
 import { HttpError } from '../../src/kernel/errors.js';
 import { createApp } from '../../src/kernel/http.js';
 import type { PageRouteView } from '../../src/research/page-data.js';

@@ -1,6 +1,7 @@
 import { AppsV1Api, CoreV1Api, KubeConfig } from '@kubernetes/client-node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { finish, KubeToolError, KubeTools } from '../../src/research/kube-tools.js';
+import { finish } from '../../src/kernel/kube-log.js';
+import { KubeToolError, KubeTools } from '../../src/research/kube-tools.js';
 import { startEnvTest, type EnvTest } from '../support/envtest.js';
 
 // 阶段 B 的 Kubernetes 只读检查（ADR 0106），对真实的 kube-apiserver（envtest，没有 kubelet 与控制器）：

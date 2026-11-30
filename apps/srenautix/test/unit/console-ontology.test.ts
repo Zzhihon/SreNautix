@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
-import { openapiValidator } from '../../src/api/openapi-schemas.js';
+import { openapiValidator } from '../../src/kernel/openapi.js';
 import {
   buildOntologyGlossary,
   etagMatches,

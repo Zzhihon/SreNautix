@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { TopologyEdge, TopologyEvent, TopologyNode } from '@srenautix/contract';
 import canonicalize from 'canonicalize';
 import type pg from 'pg';
-import type { NodeLookup } from '../alerts/resolve.js';
 import { tx, type Queryable } from '../kernel/store/pool.js';
 
 const TOMBSTONE_MS = 24 * 3600_000;
@@ -148,7 +147,7 @@ export interface PlacementRow {
  * 同一节点或边的新事件到达时，上一条的 valid_to 设为新事件的 valid_from；删除事件只关闭区间。
  * 内容没有变化的 upsert 不产生新事件。
  */
-export class TopologyStore implements NodeLookup {
+export class TopologyStore {
   private readonly atMemo = new Memo<TopologySnapshot>(AT_CACHE_TTL_MS, AT_CACHE_MAX);
   private readonly subgraphMemo = new Memo<TopologySubgraph>(SUBGRAPH_CACHE_TTL_MS, SUBGRAPH_CACHE_MAX);
   private readonly limiter = new Limiter(POINT_IN_TIME_CONCURRENCY);

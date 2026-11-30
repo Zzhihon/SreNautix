@@ -10,7 +10,7 @@ import type { ServerConfig } from '../config/server.js';
 import type { Auth } from '../identity/auth.js';
 import { ROLE_PERMISSIONS, scopeMatches, tierCeiling } from '../identity/bindings.js';
 import { parseDuration } from '../kernel/files.js';
-import { checkBody, openapiValidator } from '../api/openapi-schemas.js';
+import { checkBody, openapiValidator } from '../kernel/openapi.js';
 import type { ServiceCaller } from '../identity/callers.js';
 import type { Catalog } from '../proposals/catalog.js';
 import type { Policies } from '../proposals/policy.js';
@@ -18,7 +18,7 @@ import type { ProposalService, TargetResolver } from '../proposals/service.js';
 import type { PackRuntime } from '../stage-a/packs.js';
 import type { GitHubApp } from '../github/app.js';
 import type { IssueService } from '../github/issues.js';
-import { approverFromSession } from '../api/routes-proposals.js';
+import { approverFromSession } from '../proposals/approver.js';
 import { currentBinding, type IncidentRow } from '../incident/read.js';
 import { componentTarget, incidentTarget, visible } from '../incident/target.js';
 import { planOverridePr } from '../topology/override-pr.js';
@@ -30,7 +30,7 @@ import { tx } from '../kernel/store/pool.js';
 import type { TopologyStore } from '../topology/store.js';
 import { incidentHeadlines, subgraphOf } from './routes-incidents.js';
 import { registerOntologyRoutes } from './routes-ontology.js';
-import { isHealthy } from './spoke-conditions.js';
+import { isHealthy } from '../kernel/store/spoke-conditions.js';
 
 export interface SystemRouteDeps {
   pool: pg.Pool;

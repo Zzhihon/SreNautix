@@ -1,6 +1,5 @@
 import { TERMS, type TermLocale } from '@srenautix/contract';
-import type { DesiredIncidentMessage } from './ports.js';
-import type { Language } from './channel.js';
+import type { DesiredIncidentMessage, Language } from './ports.js';
 
 /** 消息模板中的固定文案（中英文），各渠道的渲染共用。不可信文本从不拼进这里的模板。 */
 type Dict = Record<string, string>;

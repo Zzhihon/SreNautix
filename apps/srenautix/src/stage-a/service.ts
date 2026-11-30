@@ -6,10 +6,9 @@ import { HttpError } from '../kernel/errors.js';
 import { alertsById } from '../ingest/store.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
-import type { ProposalService } from '../proposals/service.js';
 import { appendEvents } from '../kernel/store/outbox.js';
 import { tx } from '../kernel/store/pool.js';
-import type { EvidenceRunner, RuleProposer } from './ports.js';
+import type { EvidenceRunner, RuleProposalCreator, RuleProposer } from './ports.js';
 import { buildReport, verdictFingerprint } from './report.js';
 
 export const SCHEMA_VERSION = '2.2.0';
@@ -32,7 +31,7 @@ export class StageAService {
     private readonly pool: pg.Pool,
     private readonly evidence: EvidenceRunner,
     private readonly rules: RuleProposer,
-    private readonly proposals: ProposalService,
+    private readonly proposals: RuleProposalCreator,
     private readonly metrics: ServerMetrics,
     /** 当前加载的领域包的 pack.lock 摘要，写入报告（ADR 0107） */
     private readonly packLock: () => string | null = () => null,

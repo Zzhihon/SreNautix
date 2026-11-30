@@ -21,7 +21,7 @@ import {
   registerReaderRoutes,
   type AlertReconcileSnapshot,
 } from '../../src/topology/reader-routes.js';
-import { expireSpokeConditions } from '../../src/console-bff/spoke-conditions.js';
+import { expireSpokeConditions } from '../../src/kernel/store/spoke-conditions.js';
 import { TopologyStore } from '../../src/topology/store.js';
 import { newTestDb, type TestDb } from '../support/db.js';
 

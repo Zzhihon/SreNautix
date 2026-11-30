@@ -8,7 +8,7 @@ import { buildRuntimes } from '../../src/llm/routes.js';
 import { ModelLayer } from '../../src/llm/session.js';
 import { resolveTimeouts } from '../../src/llm/timeouts.js';
 import { DEFAULT_LIMITS, runStageB } from '../../src/research/controller.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import type { ResearchCase, Subgraph } from '../../src/research/types.js';
 import { MemorySink, testEnv, testRoute } from '../support/research-env.js';
 import { incident, researchCase, stageA, stageACards, subgraph } from '../support/scenario.js';

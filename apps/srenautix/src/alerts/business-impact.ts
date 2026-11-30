@@ -29,6 +29,21 @@ export function isBusinessImpact(labels: Labels, matchers: readonly AlertMatcher
   return matchers.some((m) => matchesAlert(labels, m));
 }
 
+/** 标签条件：每个键都有，且取值在列出的值中；条件为空时不命中 */
+export function matchesLabelSet(
+  labels: Readonly<Record<string, string | undefined>>,
+  m: Readonly<Record<string, readonly string[]>>,
+): boolean {
+  const keys = Object.keys(m);
+  return (
+    keys.length > 0 &&
+    keys.every((k) => {
+      const v = labels[k];
+      return v !== undefined && (m[k] as readonly string[]).includes(v);
+    })
+  );
+}
+
 /**
  * 匹配器的文字形式（汇总消息"业务影响：无"后面写明所用的条件，与语言无关），项之间用 " / " 分隔，
  * 例如 layer=L0|L1,severity=critical,component!=provider

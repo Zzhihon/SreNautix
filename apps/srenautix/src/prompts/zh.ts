@@ -1,4 +1,4 @@
-import type { PromptSet } from './index.js';
+import type { PromptSet } from './types.js';
 
 // 中文提示词模板。模板只含固定指令，事件数据由 research/prompt.ts 作为单独的片段追加在后面。
 

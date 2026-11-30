@@ -22,13 +22,16 @@ import { incidentOccurrences, isComponentKey, type Occurrence } from '@srenautix
 import type pg from 'pg';
 import { badRequest } from '../kernel/errors.js';
 import {
+  decodeCursor,
+  encodeCursor,
   incidentConditions,
   parseClassificationFilters,
   rowCategories,
   rowServices,
+  sortCards,
+  type Cursor,
   type IncidentFilters,
-} from '../console-bff/incident-filters.js';
-import { decodeCursor, encodeCursor, sortCards, type Cursor } from '../console-bff/routes-incidents.js';
+} from '../incident/filters.js';
 import type { RoleBinding } from '../identity/bindings.js';
 import type { IncidentRow } from '../incident/read.js';
 import { incidentTarget, visible } from '../incident/target.js';

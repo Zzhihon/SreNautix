@@ -1,5 +1,5 @@
 import type { V1Pod } from '@kubernetes/client-node';
-import { finish } from '../../src/research/kube-tools.js';
+import { finish } from '../../src/kernel/kube-log.js';
 import type { SkillKube } from '../../src/skills/kube.js';
 
 /**

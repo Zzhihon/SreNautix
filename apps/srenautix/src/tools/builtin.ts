@@ -1,4 +1,3 @@
-import type { KnowledgeItem, ReferenceCase } from '../research/types.js';
 import type { Tool } from './box.js';
 import { shape, ToolArgError } from './limits.js';
 
@@ -19,7 +18,10 @@ const ID_PARAMS = {
   properties: { id: { type: 'string' } },
 };
 
-export function builtinTools(knowledge: readonly KnowledgeItem[], cases: readonly ReferenceCase[]): Tool[] {
+export function builtinTools<K extends { id: string }, C extends { incident_id: string }>(
+  knowledge: readonly K[],
+  cases: readonly C[],
+): Tool[] {
   return [
     {
       name: 'knowledge_entry',

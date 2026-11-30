@@ -11,7 +11,7 @@ import type {
 } from '../../notify/channel.js';
 import type { ExternalDigestView } from '../../notify/external.js';
 import type { ButtonTarget, DesiredIncidentMessage } from '../../notify/ports.js';
-import { linkTarget } from '../../notify/markdown.js';
+import { linkTarget } from '../../kernel/markdown.js';
 import { FEEDBACK_REASON_CODES } from '../../proposals/feedback.js';
 import { shortId } from '../../notify/shortid.js';
 import { clip, hm, oneLine, publicHttpsUrl, stateText, t } from '../../notify/text.js';

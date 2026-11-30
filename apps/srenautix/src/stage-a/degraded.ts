@@ -8,24 +8,26 @@ import {
   type ResolvedRcaParams,
 } from '@srenautix/core';
 import { incidentOnsetMs, incidentOrigin } from '../incident/onset.js';
-import { alertId, type RawAlert } from '../ingest/normalize.js';
+import type { RawAlert } from '../alerts/resolve.js';
+import { alertId } from '../ingest/normalize.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
-import { composeMessage } from '../notify/compose.js';
-import type { DesiredIncidentMessage } from '../notify/ports.js';
 import type { EvidenceRunner, RuleProposer } from './ports.js';
 import { buildReport, verdictFingerprint } from './report.js';
 
 export interface DegradedSettings {
   clusterId: string;
-  prefix: string;
-  consoleUrl: string;
-  language: 'zh' | 'en';
   severities: string[];
 }
 
+export interface DegradedReportEvent {
+  incident: Incident;
+  stageA: StageAReport;
+  alerts: Alert[];
+}
+
 export interface DirectSender {
-  sendDirect(msg: DesiredIncidentMessage): Promise<number>;
+  sendDegraded(event: DegradedReportEvent): Promise<number>;
 }
 
 /**
@@ -145,32 +147,7 @@ export class DegradedLane {
         degraded: true,
         now,
       });
-      const { message, targets } = composeMessage({
-        incident: inc,
-        stageA: report,
-        alerts: own,
-        research: null,
-        researchPending: false,
-        stageAOnlyReason: null,
-        proposals: [],
-        feedback: null,
-        prefix: this.s.prefix,
-        consoleUrl: this.s.consoleUrl,
-        language: this.s.language,
-      });
-      sent += await this.sender.sendDirect({
-        incidentId: inc.incident_id,
-        clusterId: inc.cluster_id,
-        label: inc.label,
-        severity: inc.severity,
-        state: inc.state,
-        firstFiringAt: new Date(inc.first_firing_at),
-        endedAt: inc.ended_at ? new Date(inc.ended_at) : null,
-        lane: inc.state === 'resolved' ? 'recovery' : 'urgent',
-        message,
-        targets,
-        language: this.s.language,
-      });
+      sent += await this.sender.sendDegraded({ incident: inc, stageA: report, alerts: own });
       this.sentVersions.set(inc.incident_id, inc.incident_version);
       this.metrics.stageARuns.inc({ disposition: report.disposition, degraded: 'true' });
       if (inc.incident_version === 1) {

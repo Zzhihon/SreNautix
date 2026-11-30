@@ -1,6 +1,6 @@
 import { AlertCatalog } from '@srenautix/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { serverConditions, type ServerObservations } from '../../src/console-bff/conditions.js';
+import { serverConditions, type ServerObservations } from '../../src/roles/server-conditions.js';
 import { reconcileFromReader, type ReaderAlertSnapshot } from '../../src/ingest/reconcile.js';
 import { IngestService } from '../../src/ingest/service.js';
 import { activeAlerts } from '../../src/ingest/store.js';

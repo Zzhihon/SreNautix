@@ -6,6 +6,8 @@ import type { ExternalWindowStats } from './external.js';
  * 渠道适配器（channels/telegram、channels/feishu）只负责渲染、投递、回调校验，回调经 NotifyActions 交回 server。
  */
 
+export type Language = 'zh' | 'en';
+
 /** 一个事件当前应当呈现的消息。 */
 export interface DesiredIncidentMessage {
   incidentId: string;

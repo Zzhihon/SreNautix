@@ -1,7 +1,7 @@
 import type { EvidenceResult, Incident, RootCandidate, StageAReport } from '@srenautix/contract';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
-import { checkBody, openapiValidator } from './openapi-schemas.js';
+import { checkBody, openapiValidator } from '../kernel/openapi.js';
 import { latestStageA, resolveIncidentRef } from '../incident/read.js';
 import { principalOf, type Auth } from '../identity/auth.js';
 import type { Scheduler } from '../scheduler/admission.js';

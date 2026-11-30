@@ -20,7 +20,7 @@ import {
 } from '@srenautix/packs-sdk';
 import type pg from 'pg';
 import type { Registry } from 'prom-client';
-import type { Observed } from '../console-bff/conditions.js';
+import type { Observed } from '../kernel/store/conditions.js';
 import { parseDuration } from '../kernel/files.js';
 import type { GitHubApp } from '../github/app.js';
 import { logger } from '../kernel/log.js';

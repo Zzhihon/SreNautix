@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { badRequest } from '../kernel/errors.js';
-import { CaseStore } from '../eval/store.js';
 
 // 控制台 /eval /health /models 三页经 console-bff 的 forward() 原样转发到 worker。
 // 本文件只提供查询与构造逻辑；9 条 app.get/post 注册直接写在 roles/worker.ts 里
@@ -163,10 +162,10 @@ export function parseEstimateBody(body: unknown): { suite: string; routes: strin
  */
 export function estimateEval(
   body: unknown,
-  deps: { evalCasesDir?: string; estimateTokensPerCall: number; estimatePricePerMtok: number },
+  deps: { countCases?: (suite: string) => number; estimateTokensPerCall: number; estimatePricePerMtok: number },
 ): { cases: number; calls: number; input_tokens: number; cost: number; currency: string } {
   const b = parseEstimateBody(body);
-  const caseCount = deps.evalCasesDir ? new CaseStore(deps.evalCasesDir).cases(b.suite).length : 0;
+  const caseCount = deps.countCases ? deps.countCases(b.suite) : 0;
   return estimateEvalCounts(
     caseCount,
     b.runs_per_case,

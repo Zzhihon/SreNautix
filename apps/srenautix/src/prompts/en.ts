@@ -1,4 +1,4 @@
-import type { PromptSet } from './index.js';
+import type { PromptSet } from './types.js';
 
 // 英文提示词模板，与 zh.ts 逐段对应。
 

@@ -1,7 +1,7 @@
 import type { Incident, TopologyEdge, TopologyNode } from '@srenautix/contract';
 import { ServiceCatalog } from '@srenautix/packs-sdk/business';
 import { describe, expect, it, vi } from 'vitest';
-import { subgraphOf } from '../../src/console-bff/routes-incidents.js';
+import { subgraphOf } from '../../src/incident/subgraph.js';
 import type { TopologyStore } from '../../src/topology/store.js';
 
 const baseIncident = (over: Partial<Incident> = {}): Incident =>

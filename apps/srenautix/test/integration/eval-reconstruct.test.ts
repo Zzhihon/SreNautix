@@ -40,7 +40,7 @@ import { checkPatch, scoreRemediation } from '../../src/eval/remediation.js';
 import { buildReport } from '../../src/eval/report.js';
 import type { RunRecord } from '../../src/eval/score.js';
 import type { ReconstructConfig } from '../../src/eval/config.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { newTestDb, type TestDb } from '../support/db.js';
 import { TEST_ENVIRONMENT } from '../support/eval-environment.js';
 import { exampleWithTemplate, PACKS } from '../support/packs.js';

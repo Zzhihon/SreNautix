@@ -1,4 +1,4 @@
-import type { WorkerMetrics } from '../research/metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import { ToolArgError, type Window } from './limits.js';
 
 // 一次研判可用的只读工具。工具由控制器执行（区分性检查 type=tool），模型从不直接调用。

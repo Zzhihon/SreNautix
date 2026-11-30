@@ -2,8 +2,6 @@ import type { Incident } from '@srenautix/contract';
 import pg from 'pg';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
-import type { Scheduler, ResearchReason } from '../scheduler/admission.js';
-import type { StageAService } from '../stage-a/service.js';
 import { isConnectionError } from '../kernel/store/health.js';
 import type { PgConfig } from '../kernel/store/pool.js';
 import type { IncidentEngine } from './engine.js';
@@ -11,6 +9,26 @@ import { incidentOnsetMs, incidentOrigin } from './onset.js';
 import { incidentVersion } from './read.js';
 import { recordReason } from './reasons.js';
 import { INGEST_CHANNEL } from '../ingest/store.js';
+
+export type ResearchReason =
+  | 'new_incident'
+  | 'fingerprint_changed'
+  | 'root_changed'
+  | 'severity_raised'
+  | 'feedback'
+  | 'manual'
+  | 'model_recovered'
+  | 'resumed'
+  | 'reopened';
+
+export interface PipelineStageA {
+  run(inc: Incident): Promise<{ fingerprintChanged: boolean }>;
+}
+
+export interface PipelineScheduler {
+  refreshStorm(clusterId: string): Promise<boolean>;
+  admit(inc: Incident, reason: ResearchReason): Promise<{ outcome: string; runId: string | null }>;
+}
 
 /** 当前版本超过这个时长没有阶段 A 报告时补跑（ADR 0173）：阶段 A 首次触发到发出的期限 */
 export const STAGE_A_RETRY_AFTER_MS = 60_000;
@@ -74,8 +92,8 @@ export class IncidentPipeline {
   constructor(
     private readonly clusterId: string,
     private readonly engine: IncidentEngine,
-    private readonly stageA: StageAService,
-    private readonly scheduler: Scheduler,
+    private readonly stageA: PipelineStageA,
+    private readonly scheduler: PipelineScheduler,
     private readonly pool: pg.Pool,
     private readonly metrics: ServerMetrics,
     private readonly hooks: PipelineHooks,

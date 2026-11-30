@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { durationMs, HOUR_MS } from '../../src/shared/duration.js';
-import { pgReadConnection } from '../../src/shared/pg-connection.js';
-import { BLOB_CACHE_BYTES, RepoCodeCache, TREE_COMMITS, type GitHubReader } from '../../src/shared/repo-code-cache.js';
+import { durationMs, HOUR_MS } from '../../src/kernel/files.js';
+import { pgReadConnection } from '../../src/kernel/config-schema.js';
+import { BLOB_CACHE_BYTES, RepoCodeCache, TREE_COMMITS, type GitHubReader } from '../../src/github/repo-code-cache.js';
 
-describe('shared/duration', () => {
+describe('kernel/files durationMs', () => {
   it('解析 ms/s/m/h/d/w 及组合时长为毫秒，非法字符串抛出错误', () => {
     expect(HOUR_MS).toBe(3_600_000);
     expect(durationMs('500ms')).toBe(500);
@@ -18,7 +18,7 @@ describe('shared/duration', () => {
   });
 });
 
-describe('shared/pg-connection', () => {
+describe('kernel/config-schema pgReadConnection', () => {
   it('应用只读连接默认值并拒绝未知字段', () => {
     const parsed = pgReadConnection.parse({
       host: 'pg.local',
@@ -44,7 +44,7 @@ describe('shared/pg-connection', () => {
   });
 });
 
-describe('shared/repo-code-cache', () => {
+describe('github/repo-code-cache', () => {
   const sha = (ch: string) => ch.repeat(40);
 
   it('按提交缓存目录树与 blob 内容，校验 blob sha 并限制树缓存数', async () => {

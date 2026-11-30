@@ -1,12 +1,26 @@
 import type { DialectProfile, ModelRoute } from '@srenautix/contract';
+import type OpenAI from 'openai';
 import { DEFAULT_BREAKER, RouteBreaker } from './breaker.js';
 import { restoredCalibration, type Calibration } from './budget.js';
 import { declaredProfile } from './dialect.js';
 import { EgressBlocked, type Egress } from './egress.js';
 import { FingerprintTracker } from './fingerprint.js';
-import type { RouteRuntime } from './session.js';
 import { resolveTimeouts, type ModelClass, type RouteTimeouts } from './timeouts.js';
 import type { ChatThinking } from './wire.js';
+
+export interface RouteRuntime {
+  route: ModelRoute;
+  profile: DialectProfile;
+  client: OpenAI;
+  /** 流式调用的首 token、空闲与总时长超时（ADR 0098） */
+  timeouts: RouteTimeouts;
+  modelClass: ModelClass;
+  /** Chat 与 Messages 请求体的思考模式设置（ADR 0158）；null 时不带 thinking 字段 */
+  thinking: ChatThinking | null;
+  breaker: RouteBreaker;
+  calibration: Calibration;
+  fingerprint: FingerprintTracker;
+}
 
 /** 持久化的路由状态：探测得到的方言档案、估算校准、已知的服务方指纹 */
 export interface RouteState {

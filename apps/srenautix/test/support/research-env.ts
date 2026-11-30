@@ -5,7 +5,7 @@ import { buildRuntimes } from '../../src/llm/routes.js';
 import { ModelLayer, type LlmCallRecord } from '../../src/llm/session.js';
 import { resolveTimeouts, type RouteTimeouts } from '../../src/llm/timeouts.js';
 import { DEFAULT_LIMITS, type ResearchEnv, type ResearchState, type RunSink } from '../../src/research/controller.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import type { ToolCallRecord, Tool } from '../../src/tools/box.js';
 import { openMcp, type McpSession } from '../../src/tools/mcp.js';
 

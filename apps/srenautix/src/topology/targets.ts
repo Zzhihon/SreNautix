@@ -1,5 +1,22 @@
 import type pg from 'pg';
-import type { TargetInfo, TargetResolver } from '../proposals/service.js';
+
+export interface TargetInfo {
+  uid: string | null;
+  /** pod_restart：由控制器管理（拓扑中有 owned_by 边）。 */
+  controllerManaged: boolean;
+}
+
+/** 目标的机器推导（DESIGN §16.1 不变量 9：模型给出的目标必须等于机器推导的目标）。 */
+export interface TargetResolver {
+  /** params：提议参数（GitRepository 的 UID 是参数 base 分支当前的提交，见 remediation/targets.ts） */
+  resolve(
+    clusterId: string,
+    kind: string,
+    namespace: string | null,
+    name: string,
+    params?: Record<string, unknown>,
+  ): Promise<TargetInfo>;
+}
 
 /** 提议目标的机器推导：在当前拓扑中按 kind/namespace/name 找节点的 UID，并判断是否由控制器管理（有 owned_by 边）。 */
 export class TopologyTargets implements TargetResolver {

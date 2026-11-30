@@ -1,4 +1,3 @@
-import { HubError, type HubClient } from '../research/hub.js';
 import type { Tool } from './box.js';
 import { ToolArgError } from './limits.js';
 
@@ -11,7 +10,24 @@ export interface HubToolSpec {
   parameters: Record<string, unknown>;
 }
 
-export function hubTools(hub: HubClient, runId: string, specs: readonly HubToolSpec[]): Tool[] {
+export interface HubToolRunner {
+  runTool(
+    runId: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<{ text: string; truncated: boolean; bytes: number }>;
+}
+
+function isClientHubError(e: unknown): e is Error & { status: number } {
+  if (!(e instanceof Error) || e.name !== 'HubError' || !('status' in e)) {
+    return false;
+  }
+  const status = (e as { status?: unknown }).status;
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
+export function hubTools(hub: HubToolRunner, runId: string, specs: readonly HubToolSpec[]): Tool[] {
   return specs.map((s) => ({
     name: s.name,
     description: s.description,
@@ -23,7 +39,7 @@ export function hubTools(hub: HubClient, runId: string, specs: readonly HubToolS
         const r = await hub.runTool(runId, s.name, args, ctx.signal);
         return { text: r.text, truncated: r.truncated, bytes: r.bytes, window: null, limitApplied: null };
       } catch (e) {
-        if (e instanceof HubError && e.status >= 400 && e.status < 500) {
+        if (isClientHubError(e)) {
           throw new ToolArgError(e.message);
         }
         throw e;

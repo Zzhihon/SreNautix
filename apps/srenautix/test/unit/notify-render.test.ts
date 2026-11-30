@@ -18,8 +18,8 @@ import {
 } from '../../src/channels/telegram/render.js';
 import type { ActionResultView, ChatTarget, DigestInput, Rendered } from '../../src/notify/channel.js';
 import { composeMessage, type ComposeInput } from '../../src/notify/compose.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
-import { issueMarkdown } from '../../src/notify/markdown.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
+import { issueMarkdown } from '../../src/kernel/markdown.js';
 import type { DesiredIncidentMessage } from '../../src/notify/ports.js';
 import { releaseRolloutInput } from '../support/report-fixture.js';
 import { parseTelegramHtml, serializedEntityBytes } from '../support/telegram-html.js';

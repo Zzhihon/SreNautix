@@ -38,7 +38,7 @@ import {
   RootCardScope,
   type ExternalAlertSettings,
 } from './facts.js';
-import { GitHubRepoReader } from './github-repo.js';
+import { GitHubRepoReader } from '../github/repo-reader.js';
 import { alertsOf, branchOf, cardsOf, keyCards, prBody, say, validatePlan, type Lang } from './render.js';
 
 /**

@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { applyPatch } from 'diff';
 import { describe, expect, it } from 'vitest';
 import { deniedRequest, GitHubApp, GitHubDenied } from '../../src/github/app.js';
-import { filePatch } from '../../src/remediation/patch.js';
+import { filePatch } from '../../src/kernel/patch.js';
 
 // server 的 GitHub 请求白名单（ADR 0025、0108）：server 对 Git 只读，写入都经 gateway 的 gitops_pr
 

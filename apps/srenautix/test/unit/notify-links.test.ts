@@ -2,7 +2,7 @@ import type { ChangeEvent, EvidenceResult } from '@srenautix/contract';
 import { describe, expect, it } from 'vitest';
 import { escapeFeishu, feishuMarkdown } from '../../src/channels/feishu/render.js';
 import { alertLink, cardConsoleLink, cardQueryLink, changeLink, type LinkSettings } from '../../src/notify/links.js';
-import { escapeMarkdown, runsMarkdown } from '../../src/notify/markdown.js';
+import { escapeMarkdown, runsMarkdown } from '../../src/kernel/markdown.js';
 
 // 证据链接与 Markdown 转义（ADR 0125）
 

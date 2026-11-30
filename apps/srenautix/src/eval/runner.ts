@@ -10,7 +10,7 @@ import {
   type ResearchRunResult,
   type RunSink,
 } from '../research/controller.js';
-import type { WorkerMetrics } from '../research/metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import type { QueryRunner } from '../research/checks.js';
 import type { Language } from '../prompts/index.js';
 import { runAdmission } from '../remediation/admission.js';

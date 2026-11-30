@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { stripEnvLiterals } from '../llm/redact.js';
+import { stripEnvLiterals } from '../kernel/redact.js';
 import type { Tool, ToolOutcome, ToolRunContext } from './box.js';
 import {
   capLines,

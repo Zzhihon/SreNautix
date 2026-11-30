@@ -7,7 +7,7 @@ import { TelegramApiError, TelegramClient, TelegramTransportError } from '../../
 import { htmlToPlain } from '../../src/channels/telegram/html.js';
 import { plainPayload, renderIncident, type TelegramPayload } from '../../src/channels/telegram/render.js';
 import { composeMessage } from '../../src/notify/compose.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
 import type { DesiredIncidentMessage } from '../../src/notify/ports.js';
 import { largeIncidentInput } from '../support/report-fixture.js';
 import { parseTelegramHtml } from '../support/telegram-html.js';

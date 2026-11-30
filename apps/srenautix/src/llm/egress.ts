@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import OpenAI from 'openai';
 import type { ModelRoute } from '@srenautix/contract';
 import { logger } from '../kernel/log.js';
-import { findSecrets, mergeHits, redactText, type RedactionHits, type RedactionKind } from './redact.js';
+import { findSecrets, mergeHits, redactText, type RedactionHits, type RedactionKind } from '../kernel/redact.js';
 import { DEFAULT_EGRESS_CATEGORIES, type EgressCategory, type Item, type LlmRequest, type Segment } from './types.js';
 
 // 唯一的出站模块（DESIGN §8.4）：worker 发往模型服务的每个请求都在这里构造客户端、脱敏、检查蜜标并计量。

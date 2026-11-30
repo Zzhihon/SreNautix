@@ -7,7 +7,7 @@ import { logger } from '../kernel/log.js';
 import { Egress } from '../llm/egress.js';
 import { buildRuntimes } from '../llm/routes.js';
 import { ModelLayer } from '../llm/session.js';
-import { WorkerMetrics } from '../research/metrics.js';
+import { WorkerMetrics } from '../kernel/worker-metrics.js';
 import type { Tool } from '../tools/box.js';
 import { openMcp, type McpSession } from '../tools/mcp.js';
 import { exportBundle, loadStateDbConfig, readOnlyClient, writeBundle } from './bundle.js';

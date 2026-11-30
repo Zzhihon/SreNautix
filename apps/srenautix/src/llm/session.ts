@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
-import type OpenAI from 'openai';
-import type { DialectProfile, ModelRoute } from '@srenautix/contract';
+import type { ModelRoute } from '@srenautix/contract';
 import { logger } from '../kernel/log.js';
-import type { WorkerMetrics } from '../research/metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import {
   callCost,
   calibrate,
@@ -14,14 +13,14 @@ import {
   type Calibration,
   type ResearchLedger,
 } from './budget.js';
-import { touchesFailureDomain, type RouteBreaker } from './breaker.js';
+import { touchesFailureDomain } from './breaker.js';
 import { EgressBlocked, type Egress } from './egress.js';
-import { turnFingerprint, type Drift, type FingerprintTracker } from './fingerprint.js';
-import { countHits, type RedactionHits } from './redact.js';
-import { isLastResort, type DisabledRoute } from './routes.js';
+import { turnFingerprint, type Drift } from './fingerprint.js';
+import { countHits, type RedactionHits } from '../kernel/redact.js';
+import { isLastResort, type DisabledRoute, type RouteRuntime } from './routes.js';
 import { reaskText, repairLocally, type Prepare, type RepairStep } from './repair.js';
 import { StreamTimeout, streamingParams, streamTurn, type StreamParams, type StreamedTurn } from './stream.js';
-import type { ModelClass, RouteTimeouts } from './timeouts.js';
+import type { RouteTimeouts } from './timeouts.js';
 import {
   LlmError,
   type EgressCategory,
@@ -33,7 +32,7 @@ import {
   type Segment,
   type TurnUsage,
 } from './types.js';
-import { buildParams, requestCategories, type ChatThinking } from './wire.js';
+import { buildParams, requestCategories } from './wire.js';
 
 // 一次研判的模型会话（DESIGN §7.2、§8）：按阶段选模型档位、按路由优先级与熔断状态选路由、
 // 驱动修复阶梯、按 usage 记账，并产出每次调用的记录、研判清单中的路由使用与出境清单。
@@ -67,19 +66,7 @@ export interface DomainProbe {
   bytes: number;
 }
 
-export interface RouteRuntime {
-  route: ModelRoute;
-  profile: DialectProfile;
-  client: OpenAI;
-  /** 流式调用的首 token、空闲与总时长超时（ADR 0098） */
-  timeouts: RouteTimeouts;
-  modelClass: ModelClass;
-  /** Chat 与 Messages 请求体的思考模式设置（ADR 0158）；null 时不带 thinking 字段 */
-  thinking: ChatThinking | null;
-  breaker: RouteBreaker;
-  calibration: Calibration;
-  fingerprint: FingerprintTracker;
-}
+export type { RouteRuntime } from './routes.js';
 
 /** worker.llm_calls 的一行；只保存脱敏后的内容。outcome 与 repairStep 的取值与契约 LlmCall 一致 */
 export interface LlmCallRecord {

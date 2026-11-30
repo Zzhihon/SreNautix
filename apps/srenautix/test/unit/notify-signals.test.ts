@@ -15,8 +15,8 @@ import {
   matchesLabels,
   type ExternalWindowStats,
 } from '../../src/notify/external.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
-import { issueMarkdown } from '../../src/notify/markdown.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
+import { issueMarkdown } from '../../src/kernel/markdown.js';
 import type { DesiredIncidentMessage } from '../../src/notify/ports.js';
 import { businessSignals, categoryOf, nearThreshold, valueNumber } from '../../src/notify/signals.js';
 import { gatewayOomInput } from '../support/gateway-oom-fixture.js';

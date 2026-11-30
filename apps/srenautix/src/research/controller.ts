@@ -24,7 +24,7 @@ import { incidentBook, incidentCorpus, incidentSupplement } from './incident.js'
 import { judgeLadder, requiredCap } from './ladder.js';
 import { missingRequired } from '../stage-a/required.js';
 import { Ledger, subgraphFrame } from './ledger.js';
-import type { WorkerMetrics } from './metrics.js';
+import type { WorkerMetrics } from '../kernel/worker-metrics.js';
 import { componentChoices, concludeItems, hypothesizeItems, promptParts } from './prompt.js';
 import type { PreviousRun, ResearchCase } from './types.js';
 import { auditModelText, correctCauseScope, renumberRecommendations, validateConclusion } from './validate.js';

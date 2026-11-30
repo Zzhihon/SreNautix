@@ -1,5 +1,20 @@
-import type { Alert, EvidenceResult, Incident, LocalizedText, RuleConclusion } from '@srenautix/contract';
+import type {
+  Alert,
+  EvidenceResult,
+  Incident,
+  LocalizedText,
+  Proposal,
+  ProposalCreate,
+  RuleConclusion,
+} from '@srenautix/contract';
 import type { RequiredEvidence } from './required.js';
+
+export interface RuleProposalCreator {
+  create(
+    caller: { source: 'rule'; callerId: string },
+    input: ProposalCreate,
+  ): Promise<{ proposal: Pick<Proposal, 'proposal_id' | 'state'> }>;
+}
 
 /** 一次证据链执行的结果。 */
 export interface EvidenceRun {

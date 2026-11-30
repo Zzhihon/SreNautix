@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { decryptFeishu, feishuSignature, verifyFeishuSignature } from '../../src/channels/feishu/crypto.js';
 import { ButtonSigner } from '../../src/channels/feishu/render.js';
-import { feishuButtonKey } from '../../src/notify/index.js';
+import { feishuButtonKey } from '../../src/channels/service.js';
 
 /** 向量由 openssl 与 shasum 独立生成，见夹具文件的 source。 */
 const v = JSON.parse(

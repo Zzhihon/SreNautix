@@ -7,7 +7,7 @@ import { closureDetails, type ClosureSink } from '../github/closures.js';
 import { logger } from '../kernel/log.js';
 import { appendAudit } from '../kernel/store/audit.js';
 import { tx } from '../kernel/store/pool.js';
-import { GitHubRepoReader } from './github-repo.js';
+import { GitHubRepoReader } from '../github/repo-reader.js';
 
 /**
  * 自愈 PR 的修改去重与拒绝记忆（ADR 0155）。去重键是（仓库，变更哈希）：

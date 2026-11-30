@@ -1,10 +1,10 @@
 import type { ReasonGroupCode } from '@srenautix/contract';
 import type { ExternalDigestView } from './external.js';
-import type { ButtonTarget, DesiredIncidentMessage } from './ports.js';
+import type { ButtonTarget, DesiredIncidentMessage, Language } from './ports.js';
 import type { ChannelLimits } from './ratelimit.js';
 
+export type { Language } from './ports.js';
 export type ChannelId = 'telegram' | 'feishu';
-export type Language = 'zh' | 'en';
 
 /** 一个渠道目标（Telegram 群或飞书群）。 */
 export interface ChatTarget {

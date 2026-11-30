@@ -1,10 +1,13 @@
 import type pg from 'pg';
 import { logger } from '../kernel/log.js';
 import type { Closure } from '../proposals/feedback.js';
-import type { RemediationChanges } from '../remediation/dedupe.js';
 import { appendAudit } from '../kernel/store/audit.js';
 import { tx, type Queryable } from '../kernel/store/pool.js';
 import { GitHubError, type GitHubApp } from './app.js';
+
+export interface OpenPullRefresher {
+  refreshOpen(perRepo: number): Promise<number>;
+}
 
 // 关闭的跟踪（ADR 0174）：人在 GitHub 上关闭自愈 PR 与事件 issue 也是对研判的反馈。
 // - 自愈 PR 关闭且没有合并：隐式反馈 pr_closed，reason 取关闭之前的最后一条人工评论（RemediationChanges.refresh）；
@@ -78,7 +81,7 @@ export class ClosureTracker {
   constructor(
     private readonly pool: pg.Pool,
     private readonly gh: GitHubApp,
-    private readonly changes: RemediationChanges,
+    private readonly changes: OpenPullRefresher,
     private readonly closed: ClosureSink,
     private readonly perRepo = CLOSURES_PER_REPO,
   ) {}

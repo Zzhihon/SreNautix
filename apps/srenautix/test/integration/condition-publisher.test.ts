@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ConditionPublisher, type Observed } from '../../src/console-bff/conditions.js';
+import { ConditionPublisher, type Observed } from '../../src/kernel/store/conditions.js';
 import { ServerMetrics } from '../../src/kernel/metrics.js';
 import { migrateExpand } from '../../src/kernel/store/migrate.js';
 import { serverTracks } from '../../src/roles/server-schema.js';

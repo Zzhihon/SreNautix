@@ -4,7 +4,7 @@ import { incidentOccurrences, type Occurrence } from '@srenautix/core';
 import type pg from 'pg';
 import { countReasons, writeReason, type ReasonRecord } from '../incident/reasons.js';
 import { researchRoots, type OwnerLookup } from '../incident/research-root.js';
-import { issueMarkdown } from '../notify/markdown.js';
+import { issueMarkdown } from '../kernel/markdown.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import { appendAudit } from '../kernel/store/audit.js';

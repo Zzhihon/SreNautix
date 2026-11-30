@@ -5,7 +5,7 @@ import { validatorFor, type EvalCase, type EvalSnapshot } from '@srenautix/contr
 import { buildReport, evaluateGate, renderMarkdown } from '../../src/eval/report.js';
 import { runEval, type EvalOutcome } from '../../src/eval/runner.js';
 import { deriveAbstain } from '../../src/eval/leakage.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { scenarioEvalCase, startVictoria } from '../support/eval-scenario.js';
 import { ReplayServer, type LlmFixture } from '../support/llm-fixtures.js';
 import { testLayer, testRoute } from '../support/research-env.js';

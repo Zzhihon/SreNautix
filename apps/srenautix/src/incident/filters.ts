@@ -1,4 +1,4 @@
-import type { AlertCategory, IncidentCategory } from '@srenautix/contract';
+import type { AlertCategory, EvidenceResult, IncidentCategory } from '@srenautix/contract';
 import {
   ALERT_CATEGORIES,
   incidentCategories,
@@ -9,7 +9,31 @@ import {
   type IncidentServices,
 } from '@srenautix/core';
 import { badRequest } from '../kernel/errors.js';
-import type { IncidentRow } from '../incident/read.js';
+import type { IncidentRow } from './read.js';
+
+const VERDICT_ORDER: Record<string, number> = { abnormal: 0, undeterminable: 1, normal: 2 };
+
+export function sortCards(cards: EvidenceResult[]): EvidenceResult[] {
+  return [...cards].sort(
+    (a, b) => (VERDICT_ORDER[a.verdict] ?? 3) - (VERDICT_ORDER[b.verdict] ?? 3) || a.ref.localeCompare(b.ref),
+  );
+}
+
+/** 事件列表与导出的翻页位置：上一页最后一个事件的 first_firing_at 与 incident_id */
+export interface Cursor {
+  t: string;
+  id: string;
+}
+
+export const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
+
+export function decodeCursor(raw: string): Cursor {
+  const c = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Cursor;
+  if (typeof c.t !== 'string' || typeof c.id !== 'string') {
+    throw badRequest('cursor 不合法');
+  }
+  return c;
+}
 
 // GET /v1/incidents 与导出的归类筛选：类别与组件（ADR 0183），业务领域与服务（ADR 0193）。参数都可以重复；取值不合法时
 // 返回 400。

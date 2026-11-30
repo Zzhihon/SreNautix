@@ -11,7 +11,6 @@ import type {
   StageAReport,
 } from '@srenautix/contract';
 import { reasonEntry, reasonText, validatorFor } from '@srenautix/contract';
-import { buildIncidentSubgraph, type SubgraphBuildOptions } from '@srenautix/core';
 import type { ServiceCatalog } from '@srenautix/packs-sdk/business';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
@@ -23,7 +22,16 @@ import { alertStatement, headlineMember } from '../incident/headline.js';
 import { claimEvents, claimIncident, currentClaims, releaseIncident } from '../incident/claims.js';
 import { incidentTarget, visible } from '../incident/target.js';
 import { withComponentNames } from '../incident/names.js';
-import { incidentConditions, parseClassificationFilters, rowCategories, rowServices } from './incident-filters.js';
+import {
+  decodeCursor,
+  encodeCursor,
+  incidentConditions,
+  parseClassificationFilters,
+  rowCategories,
+  rowServices,
+  sortCards,
+} from '../incident/filters.js';
+import { subgraphOf } from '../incident/subgraph.js';
 import {
   incidentVersion,
   latestStageA,
@@ -38,15 +46,9 @@ import { alertsById } from '../ingest/store.js';
 import type { FeedbackService } from '../proposals/feedback.js';
 import type { EvidenceRunner } from '../stage-a/ports.js';
 import type { TopologyStore } from '../topology/store.js';
-import { parseStoredKey } from '../topology/keys.js';
 
-const VERDICT_ORDER: Record<string, number> = { abnormal: 0, undeterminable: 1, normal: 2 };
-
-export function sortCards(cards: EvidenceResult[]): EvidenceResult[] {
-  return [...cards].sort(
-    (a, b) => (VERDICT_ORDER[a.verdict] ?? 3) - (VERDICT_ORDER[b.verdict] ?? 3) || a.ref.localeCompare(b.ref),
-  );
-}
+export { decodeCursor, encodeCursor, sortCards, type Cursor } from '../incident/filters.js';
+export { subgraphOf } from '../incident/subgraph.js';
 
 export interface IncidentRouteDeps {
   pool: pg.Pool;
@@ -68,22 +70,6 @@ type Summary = Awaited<ReturnType<typeof summaries>>[number];
 
 /** GET /v1/incidents 一次从状态库取的事件数上限：筛选、可见性与抑制在这些事件里执行，total 也只统计它们 */
 const LIST_SCAN_LIMIT = 2000;
-
-/** 事件列表与导出的翻页位置：上一页最后一个事件的 first_firing_at 与 incident_id */
-export interface Cursor {
-  t: string;
-  id: string;
-}
-
-export const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
-
-export function decodeCursor(raw: string): Cursor {
-  const c = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Cursor;
-  if (typeof c.t !== 'string' || typeof c.id !== 'string') {
-    throw badRequest('cursor 不合法');
-  }
-  return c;
-}
 
 async function summaries(d: IncidentRouteDeps, rows: IncidentRow[]) {
   const { pool, feedback, topology } = d;
@@ -849,71 +835,4 @@ export async function timelineOf(pool: pg.Pool, row: IncidentRow): Promise<Timel
     );
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
-}
-
-/**
- * 根因子图：根因（没有时取候选与组件）加不超过 hops 跳的邻居，取该事件版本使用的拓扑版本。
- * 传入领域包服务目录时（控制台子图与邻域接口，ADR 0208），按时间点快照展开逻辑伪组件、注入 business.yaml 声明的依赖，
- * 并为工作负载补上宿主机 runs_on 边且避免非根因 Node 与弱网络策略边扩散；未传时保持逐跳查询（通知与事件 issue，ADR 0144）。
- */
-export async function subgraphOf(topology: TopologyStore, inc: Incident, hops: number, opts?: SubgraphBuildOptions) {
-  if (opts?.services) {
-    const snapshot = await topology.at(inc.cluster_id, new Date(inc.updated_at), inc.topology_version || null);
-    return buildIncidentSubgraph(snapshot, inc, hops, opts);
-  }
-  const seeds = inc.root.component
-    ? [inc.root.component]
-    : inc.candidates.length
-      ? inc.candidates.map((c) => c.component)
-      : inc.components;
-  const all = await topology.subgraph(
-    inc.cluster_id,
-    seeds,
-    new Date(inc.updated_at),
-    inc.topology_version || null,
-    hops,
-  );
-  const dist = all.hops;
-  const memberComponents = new Map<string, string[]>();
-  for (const m of inc.members.filter((x) => x.left_version === null)) {
-    if (m.component) {
-      memberComponents.set(m.component, [...(memberComponents.get(m.component) ?? []), m.alert_id]);
-    }
-  }
-  const candidates = new Set(inc.candidates.map((c) => c.component));
-  const byKey = new Map<string, (typeof all.nodes)[number]>();
-  for (const n of all.nodes) {
-    if (!byKey.has(n.key)) {
-      byKey.set(n.key, n);
-    }
-  }
-  const nodes = [...dist.entries()].map(([key, h]) => {
-    const n = byKey.get(key);
-    const k = parseStoredKey(key);
-    return {
-      component: key,
-      kind: n?.kind ?? k.kind,
-      namespace: n?.namespace ?? k.namespace,
-      name: n?.name ?? k.name,
-      role:
-        key === inc.root.component
-          ? ('root' as const)
-          : candidates.has(key)
-            ? ('candidate' as const)
-            : memberComponents.has(key)
-              ? ('member' as const)
-              : ('neighbor' as const),
-      alerts: memberComponents.get(key) ?? [],
-      hops: h,
-    };
-  });
-  const edges = all.edges.map((e) => ({
-    from: e.from,
-    to: e.to,
-    relation: e.relation,
-    provenance: e.provenance,
-    confidence: e.confidence,
-    scope: e.scope,
-  }));
-  return { topology_version: all.version, root: inc.root.component, nodes, edges };
 }

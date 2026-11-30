@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/kernel/http.js';
-import { NotifyService } from '../../src/notify/index.js';
+import { NotifyService } from '../../src/channels/service.js';
 import { TelegramAdapter } from '../../src/channels/telegram/adapter.js';
 import { TelegramClient } from '../../src/channels/telegram/client.js';
 import type { TelegramPayload } from '../../src/channels/telegram/render.js';

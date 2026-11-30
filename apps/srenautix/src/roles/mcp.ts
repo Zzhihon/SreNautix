@@ -4,12 +4,12 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import { parseListen, readSecretFile } from '../kernel/files.js';
 import { configureLog, logger } from '../kernel/log.js';
-import type { RoleArgs } from '../main.js';
+import type { RoleArgs } from './types.js';
 import { startMetricsServer } from '../kernel/metrics.js';
 import { discover, ResourceServer } from '../mcp/auth.js';
 import { Quotas, type QuotaLimits } from '../mcp/quota.js';
 import { mcpHttpServer, type McpCaller } from '../mcp/server.js';
-import { WorkerMetrics } from '../research/metrics.js';
+import { WorkerMetrics } from '../kernel/worker-metrics.js';
 
 // mcp 角色（DESIGN §1.1、§16.4）：默认关闭（Helm 不部署），只在集群内可达；OAuth 资源服务器，没有数据库，没有审批能力。
 //

@@ -8,7 +8,7 @@ import { DEFAULT_LIMITS, runStageB, undecidedUnderOtherModels } from '../../src/
 import { incidentBook, incidentSupplement } from '../../src/research/incident.js';
 import { judgeLadder, symptomOnset } from '../../src/research/ladder.js';
 import { Ledger, ownerOf, scopeOf } from '../../src/research/ledger.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { validateConclusion } from '../../src/research/validate.js';
 import type { PreviousRun } from '../../src/research/types.js';
 import { MemorySink, testRoute } from '../support/research-env.js';

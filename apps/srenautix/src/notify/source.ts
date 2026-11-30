@@ -9,7 +9,7 @@ import type {
 } from '@srenautix/contract';
 import type pg from 'pg';
 import { isBusinessImpact, type AlertMatcher } from '../alerts/business-impact.js';
-import { subgraphOf } from '../console-bff/routes-incidents.js';
+import { subgraphOf } from '../incident/subgraph.js';
 import { alertsById } from '../ingest/store.js';
 import type { FeedbackService } from '../proposals/feedback.js';
 import type { ProposalService } from '../proposals/service.js';

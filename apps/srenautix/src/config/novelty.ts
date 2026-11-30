@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { durationMs } from '../shared/duration.js';
+import { compoundDuration } from '../kernel/config-schema.js';
+import { durationMs } from '../kernel/files.js';
 import { DEFAULT_NOVELTY, type NoveltyOptions } from '../stage-a/novelty.js';
 
 // 证据基线的配置（ADR 0153）：server 的 stage_a.novelty 与评测配置的 reconstruct.novelty 相同，默认值即 ADR 中的取值
 
-const duration = z.string().regex(/^([0-9]+(ms|s|m|h|d|w))+$/, '时长形如 30s、5m、24h、7d');
+const duration = compoundDuration;
 
 export const NOVELTY_CONFIG_DEFAULT = {
   enabled: DEFAULT_NOVELTY.enabled,

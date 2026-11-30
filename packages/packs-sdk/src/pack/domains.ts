@@ -20,8 +20,13 @@ import type { CompiledExpr } from '../judge/card.js';
 import type { CompiledRemediation } from '../remediation/compile.js';
 import type { CompiledIssue } from '../remediation/issues.js';
 import { renderMetrics } from '../signals/render.js';
-import type { CardEntry } from './compile.js';
 import type { LoadedPack } from './load.js';
+
+export interface DomainCardEntry {
+  key: string;
+  def: { refs: ReadonlyArray<{ name: string }> };
+  compiled: { compileExpr(src: string, where: string, opts?: { row?: boolean }): CompiledExpr };
+}
 
 export interface CompiledIndicator {
   /** <pack>/<id> */
@@ -191,7 +196,7 @@ export interface CompileDomainsInput {
   engine: PromqlEngine;
   active: LoadedPack[];
   signals: Map<string, { pack: string; signal: Signal }>;
-  cards: Map<string, CardEntry>;
+  cards: Map<string, DomainCardEntry>;
   /** 查询模板全局 id */
   templates: ReadonlySet<string>;
   remediations: CompiledRemediation[];
@@ -200,7 +205,7 @@ export interface CompileDomainsInput {
 }
 
 /** 领域里的卡片引用：<chain>/<card>、checks/<id>、templates/<id> 在声明它的包内解析，三段为 <pack>/<chain>/<card> */
-function cardRef(pack: string, ref: string, cards: Map<string, CardEntry>, where: string): CardEntry {
+function cardRef<T extends DomainCardEntry>(pack: string, ref: string, cards: Map<string, T>, where: string): T {
   const key = ref.split('/').length === 2 ? `${pack}/${ref}` : ref;
   const e = cards.get(key);
   if (!e) {
@@ -210,7 +215,7 @@ function cardRef(pack: string, ref: string, cards: Map<string, CardEntry>, where
 }
 
 function compileRows(
-  e: CardEntry,
+  e: DomainCardEntry,
   rows: NonNullable<Domain['diagnostics']>[number]['entities'],
   need: 'when' | 'share',
   where: string,

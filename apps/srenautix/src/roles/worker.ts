@@ -17,11 +17,11 @@ import { partitionRoutes } from '../llm/routes.js';
 import { ModelLayer } from '../llm/session.js';
 import { shortCallTimeoutMs } from '../llm/timeouts.js';
 import { LlmError } from '../llm/types.js';
-import type { RoleArgs } from '../main.js';
+import type { RoleArgs } from './types.js';
 import { startMetricsServer } from '../kernel/metrics.js';
 import { loadWorkerConfig, type WorkerConfig } from '../research/config.js';
 import { HubClient } from '../research/hub.js';
-import { WorkerMetrics } from '../research/metrics.js';
+import { WorkerMetrics } from '../kernel/worker-metrics.js';
 import { workerTracks } from '../research/migrations.js';
 import {
   agentCost,

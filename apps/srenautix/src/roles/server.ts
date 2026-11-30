@@ -28,7 +28,8 @@ import { ksmRollouts } from '../changes/ksm-rollouts.js';
 import { MetricsChanges } from '../changes/metrics-changes.js';
 import { mergeChanges } from '../changes/pending-sync.js';
 import { changesInWindow, ChangesService } from '../changes/service.js';
-import { ConditionPublisher, serverConditions, workerRouteConditions } from '../console-bff/conditions.js';
+import { ConditionPublisher } from '../kernel/store/conditions.js';
+import { serverConditions, workerRouteConditions } from './server-conditions.js';
 import { IntegrationRegistry } from '../console-bff/integrations.js';
 import { registerAlertRoutes } from '../console-bff/routes-alerts.js';
 import { registerEvalRoutes } from '../console-bff/routes-eval.js';
@@ -53,14 +54,15 @@ import { IncidentPipeline, listenIngest } from '../incident/pipeline.js';
 import { AlertmanagerAdditions, reconcileFromReader, reconcileOnce, startReconcileLoop } from '../ingest/reconcile.js';
 import { ReaderProtocol } from '../topology/protocol.js';
 import { ReaderClock, ReaderRequestQueue, registerReaderRoutes } from '../topology/reader-routes.js';
-import { expireSpokeConditions } from '../console-bff/spoke-conditions.js';
+import { expireSpokeConditions } from '../kernel/store/spoke-conditions.js';
 import { IngestService } from '../ingest/service.js';
 import { configureLog, logger } from '../kernel/log.js';
 import { Loops } from '../kernel/loops.js';
-import type { RoleArgs } from '../main.js';
+import type { RoleArgs } from './types.js';
 import { ServerMetrics, startMetricsServer, VERSION } from '../kernel/metrics.js';
 import { ServerNotifyActions } from '../notify/actions.js';
-import { NotifyService } from '../notify/index.js';
+import { NotifyService } from '../channels/service.js';
+import { composeMessage } from '../notify/compose.js';
 import { ExternalRoots, externalTypeLookup, pgImpactAlerts, topologyPaths } from '../notify/external.js';
 import { PgMessageSource, ReportSource } from '../notify/source.js';
 import { Catalog, DEFAULT_CATALOG_PATH } from '../proposals/catalog.js';
@@ -592,9 +594,6 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
   const degradedLane: DegradedLane = new DegradedLane(
     {
       clusterId: c.cluster_id,
-      prefix: c.notify.prefix,
-      consoleUrl: c.public_url,
-      language: c.stage_a.language,
       severities: c.notify.severities,
     },
     alertCatalog,
@@ -608,7 +607,36 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
       metrics,
     ),
     rules,
-    notify,
+    {
+      sendDegraded: async ({ incident, stageA: report, alerts: own }) => {
+        const { message, targets } = composeMessage({
+          incident,
+          stageA: report,
+          alerts: own,
+          research: null,
+          researchPending: false,
+          stageAOnlyReason: null,
+          proposals: [],
+          feedback: null,
+          prefix: c.notify.prefix,
+          consoleUrl: c.public_url,
+          language: c.stage_a.language,
+        });
+        return notify.sendDirect({
+          incidentId: incident.incident_id,
+          clusterId: incident.cluster_id,
+          label: incident.label,
+          severity: incident.severity,
+          state: incident.state,
+          firstFiringAt: new Date(incident.first_firing_at),
+          endedAt: incident.ended_at ? new Date(incident.ended_at) : null,
+          lane: incident.state === 'resolved' ? 'recovery' : 'urgent',
+          message,
+          targets,
+          language: c.stage_a.language,
+        });
+      },
+    },
     metrics,
   );
 

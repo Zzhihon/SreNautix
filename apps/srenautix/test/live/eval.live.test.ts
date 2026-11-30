@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildReport, renderMarkdown } from '../../src/eval/report.js';
 import { runEval } from '../../src/eval/runner.js';
 import { deriveAbstain } from '../../src/eval/leakage.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { scenarioEvalCase, startVictoria } from '../support/eval-scenario.js';
 import { ReplayServer } from '../support/llm-fixtures.js';
 import { testLayer, testRoute } from '../support/research-env.js';

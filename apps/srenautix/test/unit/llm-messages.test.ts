@@ -20,7 +20,7 @@ import {
   type MessagesResponse,
 } from '../../src/llm/wire.js';
 import { workerConfigSchema } from '../../src/research/config.js';
-import { WorkerMetrics } from '../../src/research/metrics.js';
+import { WorkerMetrics } from '../../src/kernel/worker-metrics.js';
 import { fixture, ReplayServer } from '../support/llm-fixtures.js';
 
 // Anthropic Messages API（api: messages，ADR 0201）：请求与响应的映射、流事件的归并、经路由的 OpenAI 客户端发出的研判调用与能力探测。
