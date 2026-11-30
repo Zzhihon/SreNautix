@@ -2,30 +2,19 @@
 // 支持五层垂直语义因果泳道（L0 入口/边缘 → L1 业务负载 → L2 数据与存储 → L3 节点与底座 → external 外部依赖，默认）
 // 与自动 ELK 布局切换；突出症状到最高怀疑根因的关键因果路径，在节点内展示状态胶囊，并在悬停/聚焦时呈现运维本体说明。
 
-import { Handle, Position, ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
+import { Position, ReactFlowProvider, type Node } from '@xyflow/react';
 import { Tooltip } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { IncidentSubgraph, OntologyGlossary } from '../contract';
-import { AppLink, useOntologyGlossary, useUiEnv } from '../data';
+import { useOntologyGlossary } from '../data';
 import { useI18n } from '../i18n';
 import { EmptyState } from '../primitives/EmptyState';
-import { Mono } from '../primitives/basic';
-import { usePortalContainer } from '../theme/ThemeRoot';
-import { componentLabel, displayComponent } from './model';
-import {
-  canvasStyles,
-  GraphCanvas,
-  loadElk,
-  MINIMAP_MIN_NODES,
-  SidePanel,
-  useCanvasView,
-  viewAttrs,
-  type CanvasEdge,
-} from './GraphCanvas';
+import { canvasStyles, GraphCanvas, loadElk, MINIMAP_MIN_NODES, type CanvasEdge } from './GraphCanvas';
+import { componentLabel } from './model';
+import { useComponentNames } from './names';
 import { lookupNodeOntology } from './ontology';
 import styles from './Subgraph.module.css';
-import { useComponentNames } from './names';
-import { foldSubgraph, type FoldGroup } from './subgraph-fold';
+import { foldSubgraph } from './subgraph-fold';
 import {
   classifySwimlane,
   computeCriticalCausalPath,
@@ -39,55 +28,9 @@ import {
   type SubgraphEdgeKind,
   type SubgraphEdgeLevel,
   type SubgraphLayoutMode,
-  type SwimlaneId,
 } from './subgraph-model';
-
-type SubNode = IncidentSubgraph['nodes'][number];
-
-interface NeighborSummary {
-  upstream: string[];
-  downstream: string[];
-}
-
-type LaneNodeData = {
-  lane: SwimlaneId;
-  code: string;
-  title: string;
-  count: number;
-};
-
-type SubData =
-  | {
-      n: SubNode;
-      group?: undefined;
-      lane: SwimlaneId;
-      laneCode: string;
-      laneTitle: string;
-      roleText: string;
-      alertsText: string;
-      onCriticalPath: boolean;
-      hasCriticalPath: boolean;
-      changed: boolean;
-      ontologyTitle: string;
-      ontologyDesc: string;
-      neighbors: NeighborSummary;
-    }
-  | {
-      group: FoldGroup;
-      n?: undefined;
-      lane: SwimlaneId;
-      laneCode: string;
-      laneTitle: string;
-      countText: string;
-      onCriticalPath: boolean;
-      hasCriticalPath: boolean;
-      changed: boolean;
-      ontologyTitle: string;
-      ontologyDesc: string;
-      neighbors: NeighborSummary;
-    };
-
-type SubgraphFlowNode = Node<SubData, 'component'> | Node<LaneNodeData, 'lane'>;
+import { LANE_CODE, subgraphNodeTypes, type SubData, type SubgraphFlowNode } from './SubgraphNodes';
+import { ComponentPanel, GroupPanel } from './SubgraphPanels';
 
 const EDGE_CLASS: Partial<Record<SubgraphEdgeKind, string>> = {
   declared: styles.edgeDeclared,
@@ -98,146 +41,11 @@ const EDGE_CLASS: Partial<Record<SubgraphEdgeKind, string>> = {
 };
 
 const LEGEND_EDGE_KINDS: readonly SubgraphEdgeKind[] = ['declared', 'route', 'substrate', 'runtime', 'allowed'];
-const SIDES = [Position.Top, Position.Bottom, Position.Left, Position.Right] as const;
-
-const LANE_CODE: Record<SwimlaneId, string> = {
-  L0: 'L0',
-  L1: 'L1',
-  L2: 'L2',
-  L3: 'L3',
-  external: 'EXT',
-};
 
 // 节点的外框尺寸，与 Subgraph.module.css 的 .node 及 SWIMLANE_METRICS 一致
 const NODE_W = SWIMLANE_METRICS.nodeW;
 const NODE_H = SWIMLANE_METRICS.nodeH;
 export { MINIMAP_MIN_NODES };
-
-function LaneBandNode({ data }: NodeProps<Node<LaneNodeData, 'lane'>>) {
-  return (
-    <div className={styles.lane} data-lane={data.lane} aria-hidden="true">
-      <div className={styles.laneHeader}>
-        <div className={styles.laneCode}>
-          <span>{data.code}</span>
-          <span className={styles.laneCount}>{data.count}</span>
-        </div>
-        <div className={styles.laneTitle}>{data.title}</div>
-      </div>
-    </div>
-  );
-}
-
-function summarizeList(items: readonly string[]): string {
-  if (items.length <= 3) {
-    return items.join('、');
-  }
-  return `${items.slice(0, 3).join('、')} +${items.length - 3}`;
-}
-
-function ComponentNode({ id, data }: NodeProps<Node<SubData, 'component'>>) {
-  const { t } = useI18n();
-  const names = useComponentNames();
-  const view = useCanvasView();
-  const container = usePortalContainer();
-  const l = data.group
-    ? { name: data.group.kind, sub: [data.countText, data.group.namespace].filter(Boolean).join(' · '), title: '' }
-    : { ...componentLabel(data.n.component, names), title: displayComponent(data.n.component) };
-
-  const pathDim = data.hasCriticalPath && !data.onCriticalPath && view.lit === null;
-  const roleTone = data.group
-    ? undefined
-    : data.n.role === 'root'
-      ? 'bad'
-      : data.n.role === 'candidate'
-        ? 'warn'
-        : data.n.role === 'member'
-          ? 'info'
-          : data.n.alerts.length === 0
-            ? 'ok'
-            : 'bad';
-
-  return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>
-        <div
-          className={styles.node}
-          data-role={data.group ? 'neighbor' : data.n.role}
-          data-lane={data.lane}
-          data-substrate={!data.group && data.n.kind === 'Node' ? '' : undefined}
-          data-fold={data.group ? '' : undefined}
-          data-critical-path={data.onCriticalPath ? '' : undefined}
-          data-path-dim={pathDim ? '' : undefined}
-          {...viewAttrs(view, id)}
-        >
-          {SIDES.map((side) => (
-            <Handle key={`t${side}`} id={`t${side}`} type="target" position={side} className={styles.handle} />
-          ))}
-          <div className={styles.headRow}>
-            <div className={styles.name} title={l.title || undefined}>
-              {l.name}
-            </div>
-            <span className={styles.layerTag}>{data.laneCode}</span>
-          </div>
-          <div className={styles.capsules}>
-            {data.group ? (
-              <span className={styles.capsule}>{data.countText}</span>
-            ) : (
-              <>
-                <span className={styles.capsule} data-tone={roleTone}>
-                  {data.n.role === 'neighbor' && data.n.alerts.length === 0
-                    ? t('subgraph.capsule.healthy')
-                    : data.roleText}
-                </span>
-                {data.n.alerts.length > 0 && (
-                  <span className={styles.capsule} data-tone="bad">
-                    {data.alertsText}
-                  </span>
-                )}
-                {data.changed && (
-                  <span className={styles.capsule} data-tone="warn">
-                    ◆ {t('subgraph.capsule.changed')}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-          <div className={styles.sub}>{l.sub}</div>
-          {SIDES.map((side) => (
-            <Handle key={`s${side}`} id={`s${side}`} type="source" position={side} className={styles.handle} />
-          ))}
-        </div>
-      </Tooltip.Trigger>
-      <Tooltip.Portal container={container}>
-        <Tooltip.Content className={styles.ontologyTip} side="right" sideOffset={10} collisionPadding={12}>
-          <div className={styles.tipHead}>
-            <span className={styles.tipTitle}>{data.ontologyTitle}</span>
-            <span className={styles.tipBadge}>
-              {data.laneCode} · {data.laneTitle}
-            </span>
-            {!data.group && <span className={styles.tipBadge}>{data.roleText}</span>}
-          </div>
-          <p className={styles.tipDesc}>{data.ontologyDesc}</p>
-          {(data.neighbors.upstream.length > 0 || data.neighbors.downstream.length > 0) && (
-            <div className={styles.tipRel}>
-              {data.neighbors.upstream.length > 0 && (
-                <span>
-                  {t('subgraph.tooltip.upstream')}: {summarizeList(data.neighbors.upstream)}
-                </span>
-              )}
-              {data.neighbors.downstream.length > 0 && (
-                <span>
-                  {t('subgraph.tooltip.downstream')}: {summarizeList(data.neighbors.downstream)}
-                </span>
-              )}
-            </div>
-          )}
-        </Tooltip.Content>
-      </Tooltip.Portal>
-    </Tooltip.Root>
-  );
-}
-
-const nodeTypes = { component: ComponentNode, lane: LaneBandNode };
 
 /** elkjs 分层布局，返回每个节点的左上角坐标。 */
 export async function layoutSubgraph(g: {
@@ -330,7 +138,6 @@ export function Subgraph(props: SubgraphProps) {
   );
   const critical = useMemo(() => computeCriticalCausalPath(filtered.graph), [filtered.graph]);
 
-  // 合并组映射到画布节点 id，确保折叠后的关键路径与上下游摘要一致
   const displayNameOf = useCallback(
     (id: string) => {
       const grp = drawn.groups.find((g) => g.id === id);
@@ -446,7 +253,6 @@ export function Subgraph(props: SubgraphProps) {
     [drawn.edges, drawn.groups, critical, t, fmt],
   );
 
-  // 泳道布局是纯同步确定的，首帧即可渲染（零闪烁）；ELK 布局保持异步计算，计算期间复用泳道帧避免画布卸载闪烁
   const swimlaneLaid = useMemo<{ nodes: SubgraphFlowNode[]; edges: CanvasEdge[] }>(() => {
     const { positions, lanes } = layoutSwimlanes(
       items.map((it) => ({ id: it.id, lane: it.lane, priority: it.priority, label: it.label })),
@@ -569,7 +375,6 @@ function SubgraphCanvas({
   onLevel: (level: SubgraphEdgeLevel) => void;
   hiddenEdges: number;
   visibleKinds: ReadonlySet<SubgraphEdgeKind>;
-  /** 同类合并是否打开；null 表示这张图没有可以合并的组件，不显示开关 */
   fold: boolean | null;
   onFold: () => void;
   onExpand: (groupId: string) => void;
@@ -617,7 +422,7 @@ function SubgraphCanvas({
       hint={t('subgraph.hint')}
       nodes={nodes}
       edges={edges}
-      nodeTypes={nodeTypes}
+      nodeTypes={subgraphNodeTypes}
       interactive={interactive}
       ariaLabel={ariaLabel}
       findText={findText}
@@ -717,134 +522,5 @@ function SubgraphCanvas({
         )
       }
     />
-  );
-}
-
-/** 组件侧栏：显示名与键、泳道层级、本体说明、角色、上下游、成员告警，以及打开邻域、搜索事件的链接 */
-function ComponentPanel({
-  data,
-  clusterId,
-  alertLabel,
-  onClose,
-}: {
-  data: Extract<SubData, { n: SubNode }>;
-  clusterId?: string;
-  alertLabel?: (alertId: string) => string;
-  onClose: () => void;
-}) {
-  const { n } = data;
-  const { t } = useI18n();
-  const { links } = useUiEnv();
-  const names = useComponentNames();
-  const l = componentLabel(n.component, names);
-  const topologyHref = clusterId && links.topology ? links.topology(clusterId, n.component) : null;
-  const searchHref = clusterId && links.search ? links.search(n.component, clusterId) : null;
-  return (
-    <SidePanel title={l.name} onClose={onClose}>
-      <Mono className={canvasStyles.key}>{n.component}</Mono>
-      <p className={styles.panelOntology}>{data.ontologyDesc}</p>
-      <dl className={canvasStyles.facts}>
-        <dt>{t('subgraph.panel.layer')}</dt>
-        <dd>
-          {data.laneCode} · {data.laneTitle}
-        </dd>
-        <dt>{t('subgraph.panel.role')}</dt>
-        <dd data-role={n.role}>{t(`subgraph.role.${n.role}`)}</dd>
-        <dt>{t('subgraph.panel.kind')}</dt>
-        <dd>{l.sub}</dd>
-        <dt>{t('subgraph.panel.hops')}</dt>
-        <dd>{t('subgraph.panel.hops_n', { n: n.hops })}</dd>
-        {data.neighbors.upstream.length > 0 && (
-          <>
-            <dt>{t('subgraph.tooltip.upstream')}</dt>
-            <dd>{data.neighbors.upstream.join('、')}</dd>
-          </>
-        )}
-        {data.neighbors.downstream.length > 0 && (
-          <>
-            <dt>{t('subgraph.tooltip.downstream')}</dt>
-            <dd>{data.neighbors.downstream.join('、')}</dd>
-          </>
-        )}
-      </dl>
-      <h4 className={canvasStyles.panelSub}>{t('subgraph.alerts', { n: n.alerts.length })}</h4>
-      {n.alerts.length ? (
-        <ul className={canvasStyles.alerts}>
-          {n.alerts.map((a) => (
-            <li key={a} title={a}>
-              {alertLabel ? alertLabel(a) : a}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className={canvasStyles.none}>{t('subgraph.panel.no_alerts')}</p>
-      )}
-      {(topologyHref || searchHref) && (
-        <nav className={canvasStyles.panelLinks} aria-label={t('subgraph.panel.links')}>
-          {topologyHref && (
-            <AppLink href={topologyHref} className={canvasStyles.link}>
-              {t('subgraph.panel.open_neighborhood')}
-            </AppLink>
-          )}
-          {searchHref && (
-            <AppLink href={searchHref} className={canvasStyles.link}>
-              {t('subgraph.panel.search_incidents')}
-            </AppLink>
-          )}
-        </nav>
-      )}
-    </SidePanel>
-  );
-}
-
-/** 合并组的侧栏：成员列表（宿主有拓扑页时每个成员链接到它的邻域）与展开按钮 */
-function GroupPanel({
-  group,
-  clusterId,
-  onExpand,
-  onClose,
-}: {
-  group: FoldGroup;
-  clusterId?: string;
-  onExpand: (groupId: string) => void;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const { links } = useUiEnv();
-  const names = useComponentNames();
-  const { topology } = links;
-  return (
-    <SidePanel title={`${group.kind} × ${group.members.length}`} onClose={onClose}>
-      <p className={canvasStyles.none}>{t('subgraph.fold_because')}</p>
-      <dl className={canvasStyles.facts}>
-        {group.namespace && (
-          <>
-            <dt>{t('subgraph.panel.namespace')}</dt>
-            <dd>{group.namespace}</dd>
-          </>
-        )}
-        <dt>{t('subgraph.panel.hops')}</dt>
-        <dd>{t('subgraph.panel.hops_n', { n: group.hops })}</dd>
-      </dl>
-      <button type="button" className={canvasStyles.tool} onClick={() => onExpand(group.id)}>
-        {t('subgraph.fold_expand')}
-      </button>
-      <ul className={canvasStyles.alerts}>
-        {group.members.map((m) => {
-          const name = componentLabel(m.component, names).name;
-          return (
-            <li key={m.component} title={m.component}>
-              {topology && clusterId ? (
-                <AppLink href={topology(clusterId, m.component)} className={canvasStyles.link}>
-                  {name}
-                </AppLink>
-              ) : (
-                name
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </SidePanel>
   );
 }

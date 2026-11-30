@@ -11,19 +11,30 @@ import { RequestGuard, type RequestGuardOptions } from './requestGuard';
 // 只引用契约的类型：@srenautix/contract 的运行时入口带着全部 JSON Schema 与 Ajv，浏览器端不需要
 type HubClient = Client<HubPaths>;
 
-interface Outcome {
+export interface HubOutcome {
   data?: unknown;
   error?: unknown;
   response: Response;
 }
 
-// openapi-fetch 的响应类型把 JSON Schema 的元组（例如序列点 [unix 秒, 值]）展开成普通数组，
-// 与 HubOperations 的类型不完全相同；运行时是同一份 JSON，这里按端口声明的类型返回。
-function unwrap<T>(op: string, r: Outcome): T {
+/** 非 2xx 一律抛出 ApiError，用于 204 等无返回体的操作。 */
+export function unwrapHubVoid(op: string, r: HubOutcome): void {
   if (r.error !== undefined || !r.response.ok) {
     const e = r.error as { error?: string; message?: string } | undefined;
     throw new ApiError(r.response.status, e?.error ?? 'http_error', e?.message ?? r.response.statusText, op);
   }
+}
+
+/** 非 2xx 一律抛出 ApiError，并返回响应体。 */
+export function unwrapHub<T>(op: string, r: HubOutcome): T {
+  unwrapHubVoid(op, r);
+  return r.data as T;
+}
+
+// openapi-fetch 的响应类型把 JSON Schema 的元组（例如序列点 [unix 秒, 值]）展开成普通数组，
+// 与 HubOperations 的类型不完全相同；运行时是同一份 JSON，这里按端口声明的类型返回。
+function unwrap<T>(op: string, r: HubOutcome): T {
+  unwrapHubVoid(op, r);
   if (r.data === undefined) {
     throw new ApiError(r.response.status, 'empty_body', '响应没有内容', op);
   }
@@ -31,7 +42,7 @@ function unwrap<T>(op: string, r: Outcome): T {
 }
 
 /** 404 映射为 null 的读取（阶段 A 报告、研判清单在生成之前不存在）。 */
-function unwrapOrNull<T>(op: string, r: Outcome): T | null {
+function unwrapOrNull<T>(op: string, r: HubOutcome): T | null {
   if (r.response.status === 404) {
     return null;
   }
@@ -102,14 +113,13 @@ export function createHubPort(o: HubPortOptions): DataPort {
           params: { path: { incident_ref: incident }, header: csrfHeader },
         }),
       ),
-    release: async (incident) => {
-      const r = await c.DELETE('/v1/incidents/{incident_ref}/claim', {
-        params: { path: { incident_ref: incident }, header: csrfHeader },
-      });
-      if (r.error !== undefined) {
-        unwrap('releaseIncident', r);
-      }
-    },
+    release: async (incident) =>
+      unwrapHubVoid(
+        'releaseIncident',
+        await c.DELETE('/v1/incidents/{incident_ref}/claim', {
+          params: { path: { incident_ref: incident }, header: csrfHeader },
+        }),
+      ),
     requestResearch: async (incident) =>
       unwrap(
         'requestResearch',

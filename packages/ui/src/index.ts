@@ -6,8 +6,8 @@ export { I18nProvider, LOCALES, UI_MESSAGES, createI18n, setMissingMessageReport
 export type { Formatters, I18n, Locale, MessageValues, Messages, MissingMessage } from './i18n';
 
 export { ApiError } from './port';
-export { createHubClientFor, createHubPort } from './hubPort';
-export type { HubPortOptions } from './hubPort';
+export { createHubClientFor, createHubPort, unwrapHub, unwrapHubVoid } from './hubPort';
+export type { HubOutcome, HubPortOptions } from './hubPort';
 export { DEFAULT_REQUEST_GUARD, RequestGuard, type RequestGuardOptions } from './requestGuard';
 export type { ActionPort, DataPort, IncidentQuery, ProposalQuery, WebAuthnAssertion } from './port';
 export * from './contract';

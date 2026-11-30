@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { badRequest } from '../kernel/errors.js';
+import { durationMs } from '../kernel/files.js';
 
 // 控制台 /eval /health /models 三页经 console-bff 的 forward() 原样转发到 worker。
 // 本文件只提供查询与构造逻辑；9 条 app.get/post 注册直接写在 roles/worker.ts 里
@@ -27,16 +28,17 @@ function str(v: unknown): string {
 
 /** Prometheus 风格 Duration（contract common.schema.json Duration）：如 14d、90m、2h。无法解析时用 14d。 */
 export function parseWindowMs(raw: unknown): number {
-  const text = typeof raw === 'string' ? raw : '14d';
-  let ms = 0;
-  const units: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
-  for (const m of text.matchAll(/(\d+)(ms|s|m|h|d|w)/g)) {
-    ms += Number(m[1]) * (units[m[2] as string] as number);
+  if (typeof raw === 'string') {
+    try {
+      const ms = durationMs(raw.trim());
+      if (ms > 0) {
+        return Math.min(ms, MAX_WINDOW_MS);
+      }
+    } catch {
+      // 非法格式回退默认 14d
+    }
   }
-  if (ms <= 0) {
-    ms = 14 * 86_400_000;
-  }
-  return Math.min(ms, MAX_WINDOW_MS);
+  return Math.min(14 * 86_400_000, MAX_WINDOW_MS);
 }
 
 /** ISO 时间；非法或缺失时回退到默认值。窗口最长 MAX_WINDOW_MS。 */

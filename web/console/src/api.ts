@@ -2,7 +2,7 @@
 // DataPort 用 @srenautix/ui 的 HTTP 实现；控制台独有的页面直接用同一个类型化客户端。
 
 import type { HubComponents, HubOperations } from '@srenautix/contract';
-import { ApiError, createHubClientFor, createHubPort, type DataPort } from '@srenautix/ui';
+import { ApiError, createHubClientFor, createHubPort, unwrapHub, unwrapHubVoid, type DataPort } from '@srenautix/ui';
 
 export type Session = HubComponents['schemas']['Session'];
 export type KnowledgeCatalogItem = HubComponents['schemas']['KnowledgeCatalogItem'];
@@ -26,20 +26,8 @@ const opts = { baseUrl: window.location.origin, csrf: () => csrfToken };
 export const hub = createHubClientFor(opts);
 export const port: DataPort = createHubPort({ ...opts, actions: true });
 
-interface Outcome {
-  data?: unknown;
-  error?: unknown;
-  response: Response;
-}
-
-/** 非 2xx 一律抛出 ApiError；与 @srenautix/ui 的端口实现同一规则。 */
-export function ok<T>(op: string, r: Outcome): T {
-  if (r.error !== undefined || !r.response.ok) {
-    const e = r.error as { error?: string; message?: string } | undefined;
-    throw new ApiError(r.response.status, e?.error ?? 'http_error', e?.message ?? r.response.statusText, op);
-  }
-  return r.data as T;
-}
+/** 非 2xx 一律抛出 ApiError；直接复用 @srenautix/ui 的统一解包。 */
+export const ok = unwrapHub;
 
 /** 列出知识库条目（领域包内置案例 + 人工沉淀案例，GET /v1/knowledge）。 */
 export async function listKnowledge(params: ListKnowledgeParams = {}): Promise<{ items: KnowledgeCatalogItem[] }> {
@@ -60,18 +48,12 @@ export async function listKnowledge(params: ListKnowledgeParams = {}): Promise<{
 
 /** 软归档一条人工沉淀的知识案例（仅 admin，DELETE /v1/knowledge/{case_id}）。 */
 export async function deleteKnowledge(caseId: string): Promise<void> {
-  const r = await hub.DELETE('/v1/knowledge/{case_id}', {
-    params: { path: { case_id: caseId }, header: { 'X-CSRF-Token': '' } },
-  });
-  if (r.error !== undefined || !r.response.ok) {
-    const e = r.error as { error?: string; message?: string } | undefined;
-    throw new ApiError(
-      r.response.status,
-      e?.error ?? 'http_error',
-      e?.message ?? r.response.statusText,
-      'deleteKnowledge',
-    );
-  }
+  unwrapHubVoid(
+    'deleteKnowledge',
+    await hub.DELETE('/v1/knowledge/{case_id}', {
+      params: { path: { case_id: caseId }, header: { 'X-CSRF-Token': '' } },
+    }),
+  );
 }
 
 /** 当前会话；未登录（401）时为 null。 */

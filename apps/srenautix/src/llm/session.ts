@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from 'openai';
 import type { ModelRoute } from '@srenautix/contract';
 import { logger } from '../kernel/log.js';
 import type { WorkerMetrics } from '../kernel/worker-metrics.js';
@@ -15,11 +14,12 @@ import {
 } from './budget.js';
 import { touchesFailureDomain } from './breaker.js';
 import { EgressBlocked, type Egress } from './egress.js';
+import { BudgetStop, classifyError, DeadlineStop, isNetworkError, tierFor, trimNote, trimOnce } from './errors.js';
 import { turnFingerprint, type Drift } from './fingerprint.js';
 import { countHits, type RedactionHits } from '../kernel/redact.js';
 import { isLastResort, type DisabledRoute, type RouteRuntime } from './routes.js';
 import { reaskText, repairLocally, type Prepare, type RepairStep } from './repair.js';
-import { StreamTimeout, streamingParams, streamTurn, type StreamParams, type StreamedTurn } from './stream.js';
+import { streamingParams, streamTurn, type StreamParams, type StreamedTurn } from './stream.js';
 import type { RouteTimeouts } from './timeouts.js';
 import {
   LlmError,
@@ -29,10 +29,11 @@ import {
   type LlmRequest,
   type LlmTurn,
   type OutputFormat,
-  type Segment,
   type TurnUsage,
 } from './types.js';
 import { buildParams, requestCategories } from './wire.js';
+
+export { BudgetStop, classifyError, DeadlineStop, isNetworkError, tierFor, trimNote, trimOnce };
 
 // 一次研判的模型会话（DESIGN §7.2、§8）：按阶段选模型档位、按路由优先级与熔断状态选路由、
 // 驱动修复阶梯、按 usage 记账，并产出每次调用的记录、研判清单中的路由使用与出境清单。
@@ -189,104 +190,6 @@ export type StructuredFailure =
 export type StructuredResult<T> =
   | { ok: true; value: T; routeId: string; step: RepairStep; notes: string[] }
   | { ok: false; reason: StructuredFailure; detail: string; attempts: string[] };
-
-export class BudgetStop extends Error {
-  override name = 'BudgetStop';
-}
-
-export class DeadlineStop extends Error {
-  override name = 'DeadlineStop';
-}
-
-/** 阶段使用的模型档位：hypothesize 与 conclude 用大模型，其余用小模型；对应档位没有可用路由时用另一档 */
-export function tierFor(phase: LlmPhase): 'small' | 'large' {
-  return phase === 'hypothesize' || phase === 'conclude' ? 'large' : 'small';
-}
-
-/** 把 SDK 的错误归类；调用方中止原样返回中止原因 */
-export function classifyError(e: unknown, routeId: string, signal: AbortSignal): unknown {
-  if (e instanceof LlmError || e instanceof EgressBlocked) {
-    return e;
-  }
-  if (e instanceof StreamTimeout) {
-    return new LlmError('llm_timeout', null, `模型调用超时：${e.message}`, routeId);
-  }
-  if (e instanceof APIUserAbortError) {
-    return signal.aborted ? signal.reason : e;
-  }
-  if (e instanceof APIConnectionTimeoutError) {
-    return new LlmError('llm_timeout', null, '模型调用超时', routeId);
-  }
-  if (e instanceof APIConnectionError) {
-    const cause = (e as { cause?: unknown }).cause;
-    if (cause instanceof EgressBlocked) {
-      return cause;
-    }
-    return new LlmError(
-      'llm_network',
-      null,
-      `连接模型服务失败：${e.message}${cause instanceof Error ? `（${cause.message}）` : ''}`,
-      routeId,
-    );
-  }
-  if (e instanceof APIError) {
-    return new LlmError(
-      'llm_http',
-      e.status ?? null,
-      `模型服务返回 HTTP ${e.status ?? '?'}：${e.message}`.slice(0, 600),
-      routeId,
-    );
-  }
-  if (signal.aborted) {
-    return signal.reason;
-  }
-  // 流读到一半连接断开：undici 在读响应体时抛 TypeError('terminated')（或 'fetch failed'、带套接字错误码的错误），
-  // 不经过 SDK 的错误类型。按网络失败处理（可重试、可换路由），而不是让它逃出研判、使整个进程退出
-  if (isNetworkError(e)) {
-    const cause = (e as { cause?: unknown }).cause;
-    return new LlmError(
-      'llm_network',
-      null,
-      `模型服务的连接中断：${(e as Error).message}${cause instanceof Error ? `（${cause.message}）` : ''}`.slice(
-        0,
-        600,
-      ),
-      routeId,
-    );
-  }
-  return e;
-}
-
-const NETWORK_CODES = new Set([
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'EPIPE',
-  'ETIMEDOUT',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'ENETUNREACH',
-  'EHOSTUNREACH',
-  'UND_ERR_SOCKET',
-  'UND_ERR_CLOSED',
-  'UND_ERR_ABORTED',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-]);
-
-/** fetch 与套接字层的网络错误（本身或 cause 链上带网络错误码，或 undici 的 terminated / fetch failed） */
-export function isNetworkError(e: unknown): boolean {
-  for (let x: unknown = e, i = 0; x instanceof Error && i < 5; x = (x as { cause?: unknown }).cause, i++) {
-    const code = (x as { code?: unknown }).code;
-    if (typeof code === 'string' && NETWORK_CODES.has(code)) {
-      return true;
-    }
-    if (x instanceof TypeError && (x.message === 'terminated' || x.message === 'fetch failed')) {
-      return true;
-    }
-  }
-  return false;
-}
 
 export class ModelLayer {
   private readonly domainProbes = new Map<string, { expires: number; result: Promise<DomainProbe> }>();
@@ -467,41 +370,6 @@ interface SentCall {
   draft: Draft;
   /** 为放进路由窗口与预算而裁掉的内容（ADR 0099），写进调用记录与研判的校验说明 */
   trimmed: string[];
-}
-
-/** 找到 rank 最小的可裁剪片段，换成更短的片段或去掉；没有可裁剪的片段时返回 null */
-export function trimOnce(req: LlmRequest): { request: LlmRequest; label: string } | null {
-  let best: { item: number; seg: number; rank: number } | null = null;
-  req.items.forEach((it, ii) => {
-    if (it.type !== 'system' && it.type !== 'user') {
-      return;
-    }
-    it.segments.forEach((sg, si) => {
-      if (sg.trim && (best === null || sg.trim.rank < best.rank)) {
-        best = { item: ii, seg: si, rank: sg.trim.rank };
-      }
-    });
-  });
-  if (best === null) {
-    return null;
-  }
-  const { item, seg } = best as { item: number; seg: number };
-  const target = req.items[item] as Extract<LlmRequest['items'][number], { segments: Segment[] }>;
-  const old = target.segments[seg] as Segment;
-  const next = (old.trim as NonNullable<Segment['trim']>).next();
-  const segments = [...target.segments];
-  if (next) {
-    segments[seg] = next;
-  } else {
-    segments.splice(seg, 1);
-  }
-  const items = [...req.items];
-  items[item] = { ...target, segments };
-  return { request: { ...req, items }, label: (old.trim as NonNullable<Segment['trim']>).label };
-}
-
-export function trimNote(routeId: string, trimmed: readonly string[]): string {
-  return `为放进路由 ${routeId} 的上下文窗口与输入预算，提示词裁掉了：${trimmed.join('；')}`;
 }
 
 export class ModelSession {
