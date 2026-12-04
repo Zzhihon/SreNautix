@@ -529,4 +529,45 @@ describe('Telegram webhook 与按钮', () => {
     });
     expect((req[1]!.body as { offset: number }).offset).toBe(870002);
   });
+
+  it('长轮询：库连接瞬断时读取或保存 offset 失败后退避重试而不退出', async () => {
+    fs.on('POST', `/bot${TOKEN}/getUpdates`, [
+      fixture('telegram', 'get-updates'),
+      fixture('telegram', 'get-updates'),
+      { status: 200, body: { ok: true, result: [] }, delayMs: 20 },
+    ]);
+    const origPollOffset = store.pollOffset.bind(store);
+    const origSavePollOffset = store.savePollOffset.bind(store);
+    let readAttempts = 0;
+    let saveAttempts = 0;
+    store.pollOffset = async () => {
+      readAttempts++;
+      if (readAttempts === 1) {
+        throw new Error('Connection terminated due to connection timeout');
+      }
+      return origPollOffset();
+    };
+    store.savePollOffset = async (offset, at) => {
+      saveAttempts++;
+      if (saveAttempts === 1) {
+        throw new Error('Connection terminated unexpectedly');
+      }
+      return origSavePollOffset(offset, at);
+    };
+    try {
+      const ac = new AbortController();
+      const loop = updates.pollLoop(ac.signal, () => true, 10);
+      for (let i = 0; i < 100 && (await origPollOffset()) === 0; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      ac.abort();
+      await loop;
+      expect(await origPollOffset()).toBe(870002);
+      expect(readAttempts).toBeGreaterThanOrEqual(2);
+      expect(saveAttempts).toBeGreaterThanOrEqual(2);
+    } finally {
+      store.pollOffset = origPollOffset;
+      store.savePollOffset = origSavePollOffset;
+    }
+  });
 });

@@ -62,6 +62,10 @@ function mention(u: TgUser): { text: string; entity: TgEntity } {
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
     const tm = setTimeout(resolve, ms);
     signal?.addEventListener(
       'abort',
@@ -268,13 +272,26 @@ export class TelegramUpdates {
    * 长轮询模式（只在主实例上运行）：处理完一个更新就把 offset 写进库，重启不会重放已处理的更新。
    * token 无效、另有 webhook 或另一个 getUpdates 使用同一个 bot 时抛出（配置错误）。
    */
-  async pollLoop(signal: AbortSignal, isLeader: () => boolean): Promise<void> {
+  async pollLoop(signal: AbortSignal, isLeader: () => boolean, retryDelayMs = 5_000): Promise<void> {
     while (!signal.aborted) {
       if (!isLeader()) {
-        await sleep(5_000, signal);
+        await sleep(retryDelayMs, signal);
         continue;
       }
-      const offset = await this.d.store.pollOffset();
+      let offset: number;
+      try {
+        offset = await this.d.store.pollOffset();
+      } catch (e) {
+        if (signal.aborted) {
+          return;
+        }
+        logger.warn('读取 Telegram 轮询位点失败，稍后重试', {
+          error: (e as Error).message,
+          wait_ms: retryDelayMs,
+        });
+        await sleep(retryDelayMs, signal);
+        continue;
+      }
       let ups: TgUpdate[];
       try {
         ups = await this.d.client.getUpdates(offset, signal);
@@ -285,7 +302,7 @@ export class TelegramUpdates {
         if (e instanceof TelegramApiError && e.fatal) {
           throw e;
         }
-        const wait = e instanceof TelegramApiError && e.retryAfterS ? e.retryAfterS * 1000 : 5_000;
+        const wait = e instanceof TelegramApiError && e.retryAfterS ? e.retryAfterS * 1000 : retryDelayMs;
         logger.warn('getUpdates 失败，稍后重试', { error: (e as Error).message, wait_ms: wait });
         if (!(e instanceof TelegramApiError || e instanceof TelegramTransportError)) {
           throw e;
@@ -299,10 +316,24 @@ export class TelegramUpdates {
         } catch (e) {
           // 处理失败的更新不确认，稍后重新处理（回调按 id 去重，不会重复执行）
           logger.error('处理 Telegram 更新失败，稍后重试', { update_id: u.update_id, error: e });
-          await sleep(5_000, signal);
+          await sleep(retryDelayMs, signal);
           break;
         }
-        await this.d.store.savePollOffset(u.update_id + 1, new Date(this.d.now()));
+        try {
+          await this.d.store.savePollOffset(u.update_id + 1, new Date(this.d.now()));
+        } catch (e) {
+          if (signal.aborted) {
+            return;
+          }
+          // 位点未持久化时不推进，下一轮重读库内位点并依赖回调/更新幂等性恢复
+          logger.warn('保存 Telegram 轮询位点失败，稍后重试', {
+            update_id: u.update_id,
+            error: (e as Error).message,
+            wait_ms: retryDelayMs,
+          });
+          await sleep(retryDelayMs, signal);
+          break;
+        }
       }
     }
   }
