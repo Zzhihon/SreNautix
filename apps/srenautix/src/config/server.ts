@@ -470,6 +470,9 @@ export const serverConfigSchema = z
           })
           .strict()
           .default({ enabled: true, min_confirmations: 3, window: '30d' }),
+        // 因模型不可用或日额度耗尽未分析的未恢复事件，按冷却间隔定期重试（ADR 0209）
+        recovery_retry_interval: duration.default('2h'),
+        recovery_max_attempts: z.number().int().min(1).max(100).default(12),
       })
       .strict()
       .default({
@@ -483,6 +486,8 @@ export const serverConfigSchema = z
         storm_window: '5m',
         storm_top_roots: 3,
         auto_benign_skip: { enabled: true, min_confirmations: 3, window: '30d' },
+        recovery_retry_interval: '2h',
+        recovery_max_attempts: 12,
       }),
     notify: notifyConfig,
     approvals: z

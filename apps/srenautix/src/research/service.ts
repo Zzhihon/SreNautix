@@ -158,12 +158,13 @@ export function proposalKey(incidentId: string, runId: string, action: string, p
     .digest('hex');
 }
 
-/** 模型路由可用情况的上报间隔：server 重启后最迟这么久恢复状态条件与准入判断 */
+/** 模型路由与预算用量的上报间隔：server 重启或跨 UTC 零点后最迟这么久刷新状态条件与准入判断（ADR 0209） */
 const ROUTE_REPORT_INTERVAL_MS = 60_000;
 
 export class WorkerService {
   private stopped = false;
   private routesReportedAt = 0;
+  private budgetReportedAt = 0;
 
   constructor(private readonly d: WorkerDeps) {}
 
@@ -175,6 +176,7 @@ export class WorkerService {
   async run(signal: AbortSignal): Promise<void> {
     while (!this.stopped && !signal.aborted) {
       await this.reportRoutes();
+      await this.reportBudgetPeriodic();
       let task: ClaimedTask | null;
       try {
         task = await this.d.hub.claim(this.d.workerId, this.d.claimWaitS, signal);
@@ -413,13 +415,26 @@ export class WorkerService {
     return { dailyTokens, usedToday };
   }
 
-  private async reportBudget(): Promise<void> {
+  /** 定期向 server 上报当日预算用量（失败时下一轮重试），避免预算打满后跨 UTC 零点因无新任务而卡死（ADR 0209） */
+  async reportBudgetPeriodic(now = Date.now()): Promise<void> {
+    if (now - this.budgetReportedAt < ROUTE_REPORT_INTERVAL_MS) {
+      return;
+    }
+    try {
+      await this.reportBudget(now);
+    } catch (e) {
+      logger.warn('上报模型预算用量失败，下一轮重试', { error: e });
+    }
+  }
+
+  private async reportBudget(now = Date.now()): Promise<void> {
     const used = await this.d.store.dailyTokens();
     const ratio = used / this.d.budget.dailyTokens;
     this.d.metrics.budgetUsedRatio.set({ scope: 'daily' }, ratio);
     await this.lastResortQuota();
     this.d.metrics.budgetUsedRatio.set({ scope: 'optimization' }, 1);
     await this.d.hub.reportBudget(ratio, { optimization: 1 });
+    this.budgetReportedAt = now;
   }
 
   private async finishFailed(

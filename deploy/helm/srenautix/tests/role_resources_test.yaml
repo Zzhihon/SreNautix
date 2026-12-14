@@ -71,12 +71,16 @@ tests:
           prefix: "[影子]"
         scheduler:
           slots: 6
+          recovery_retry_interval: 2h
+          recovery_max_attempts: 12
         ingest:
           silence_threshold: 15m
     documentSelector: {path: metadata.name, value: t-srenautix-server-config}
     asserts:
       - matchRegex: {path: 'data["config.yaml"]', pattern: "prefix: '\\[影子\\]'"}
       - matchRegex: {path: 'data["config.yaml"]', pattern: 'slots: 6'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'recovery_retry_interval: 2h'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'recovery_max_attempts: 12'}
       - matchRegex: {path: 'data["config.yaml"]', pattern: 'silence_threshold: 15m'}
       - matchRegex: {path: 'data["config.yaml"]', pattern: 'self_label: srenautix_self'}
 
