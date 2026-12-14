@@ -448,6 +448,7 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
 
   // 研判调度
   const sc = c.scheduler;
+  const recoveryRetryIntervalMs = parseDuration('scheduler.recovery_retry_interval', sc.recovery_retry_interval);
   const scheduler = new Scheduler(
     pool,
     {
@@ -467,6 +468,8 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
         windowMs: parseDuration('scheduler.auto_benign_skip.window', sc.auto_benign_skip.window),
       },
       businessImpactAlerts: c.notify.business_impact_alerts,
+      recoveryRetryIntervalMs,
+      recoveryMaxAttempts: sc.recovery_max_attempts,
     },
     metrics,
   );
@@ -1013,9 +1016,9 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
     signal,
   );
   every(30_000, () => proposals.expire(), '提议过期检查');
-  // 模型恢复后补研判：之前因模型不可用、输出无效、没有路由或预算不足而停在阶段 A 的未恢复事件，每轮最多补 5 个
+  // 模型恢复与额度耗尽后定期补研判（ADR 0209）：轮询巡检到期事件（受单事件 recovery_retry_interval 冷却控制），每轮最多补 5 个
   every(
-    5 * 60_000,
+    Math.max(1_000, Math.min(5 * 60_000, recoveryRetryIntervalMs)),
     async () => {
       const recovered = await scheduler.recoverModelFailures(5);
       if (recovered.length) {

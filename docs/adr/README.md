@@ -124,7 +124,7 @@
 | [0173](0173-stage-a-retry-and-final-edit.md) | 阶段 A 补跑、没有阶段 A 时的消息与群消息的最后一次编辑 | 已采纳 | [0176](0176-schema-only-migrations-and-leader-data-corrections.md) [0182](0182-urgency-tiered-incidents.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
 | [0174](0174-feedback-reason-codes-and-closure-tracking.md) | 反馈原因码与关闭的跟踪 | 已采纳 | [0175](0175-eval-candidates-and-benign-silence.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0192](0192-controlled-incident-qa.md) |
 | [0175](0175-eval-candidates-and-benign-silence.md) | 评测候选与健康场景的度量 | 已采纳 | [0180](0180-eval-mechanism-grounding-safety-and-environment.md) [0192](0192-controlled-incident-qa.md) |
-| [0176](0176-schema-only-migrations-and-leader-data-corrections.md) | 迁移只改 schema，语义修正在取得主实例之后执行 | 已采纳 | [0183](0183-alert-categories.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0193](0193-business-domains-and-services.md) |
+| [0176](0176-schema-only-migrations-and-leader-data-corrections.md) | 迁移只改 schema，语义修正在取得主实例之后执行 | 已采纳 | [0183](0183-alert-categories.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0193](0193-business-domains-and-services.md) [0209](0209-periodic-research-recovery-retry.md) |
 | [0177](0177-error-samples-evidence.md) | 错误样例证据卡：按依赖与错误类别聚合错误日志 | 已采纳 | — |
 | [0178](0178-deterministic-conclusion-rules.md) | 领域包的确定性结论规则：模型不可用时的根因候选与机制，研判可用时作为假设进入账本 | 已采纳 | [0179](0179-relation-causality-controls.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
 | [0179](0179-relation-causality-controls.md) | 关系证据只构成假设：因果性标注与对照对象 | 已采纳 | — |
@@ -156,3 +156,4 @@
 | [0206](0206-map-replay-change-track.md) | 地图回放的变更轨道 | 已采纳 | — |
 | [0207](0207-route-account-balance.md) | 读取模型路由的账户余额，按余额与消耗速度预警 | 已采纳 | — |
 | [0208](0208-incident-subgraph-declared-deps-and-tiers.md) | 事件根因子图：逻辑组件展开、声明依赖、宿主机底座与边分档 | 已采纳 | — |
+| [0209](0209-periodic-research-recovery-retry.md) | 模型与额度耗尽事件按冷却间隔定期补研判 | 已采纳 | — |

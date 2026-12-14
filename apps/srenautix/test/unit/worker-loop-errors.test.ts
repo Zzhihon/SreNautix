@@ -17,11 +17,14 @@ const task = {
 /** 认领一次任务后停止循环；context 与 finish 由用例给出 */
 function service(context: () => Promise<never>, finish: ReturnType<typeof vi.fn>) {
   const inc = vi.fn();
+  const reportBudget = vi.fn().mockResolvedValue(undefined);
+  const dailyTokens = vi.fn().mockResolvedValue(0);
   const ref: { svc?: WorkerService } = {};
   let claimed = false;
   const d = {
     hub: {
       reportRoutes: vi.fn().mockResolvedValue(undefined),
+      reportBudget,
       claim: vi.fn(async () => {
         if (claimed) {
           ref.svc?.stop();
@@ -34,13 +37,15 @@ function service(context: () => Promise<never>, finish: ReturnType<typeof vi.fn>
       context,
       finish,
     },
-    layer: { routes: [], disabled: [], unavailableReason: () => null },
-    metrics: { researchRuns: { inc } },
+    layer: { routes: [], disabled: [], lastResort: [], unavailableReason: () => null },
+    store: { dailyTokens },
+    budget: { dailyTokens: 1_000_000 },
+    metrics: { researchRuns: { inc }, budgetUsedRatio: { set: vi.fn() } },
     workerId: 'w-1',
     claimWaitS: 1,
   } as unknown as WorkerDeps;
   ref.svc = new WorkerService(d);
-  return { svc: ref.svc, inc };
+  return { svc: ref.svc, inc, reportBudget, dailyTokens };
 }
 
 afterEach(() => {
@@ -82,5 +87,40 @@ describe('worker 认领循环兜住研判任务的错误', () => {
     await expect(svc.run(ctrl.signal)).resolves.toBeUndefined();
     expect(finish).not.toHaveBeenCalled();
     expect(inc).not.toHaveBeenCalled();
+  });
+
+  it('空闲循环中按间隔定期上报预算用量，且上报失败不中断循环（ADR 0209）', async () => {
+    const reportBudget = vi.fn().mockRejectedValueOnce(new Error('server 重启中')).mockResolvedValue(undefined);
+    const dailyTokens = vi.fn().mockResolvedValueOnce(5_000_000).mockResolvedValueOnce(0);
+    const setGauge = vi.fn();
+    const d = {
+      hub: { reportRoutes: vi.fn().mockResolvedValue(undefined), reportBudget },
+      layer: { routes: [], disabled: [], lastResort: [], unavailableReason: () => null },
+      store: { dailyTokens },
+      budget: { dailyTokens: 5_000_000 },
+      metrics: { researchRuns: { inc: vi.fn() }, budgetUsedRatio: { set: setGauge } },
+      workerId: 'w-1',
+      claimWaitS: 1,
+    } as unknown as WorkerDeps;
+    const svc = new WorkerService(d);
+
+    // 第一次失败不抛错，且不更新时间戳，下一轮可立即重试
+    await expect(svc.reportBudgetPeriodic(100_000)).resolves.toBeUndefined();
+    expect(reportBudget).toHaveBeenCalledTimes(1);
+
+    // 紧接着重试成功（跨 UTC 零点后上报 0）
+    await expect(svc.reportBudgetPeriodic(105_000)).resolves.toBeUndefined();
+    expect(reportBudget).toHaveBeenCalledTimes(2);
+    expect(reportBudget).toHaveBeenLastCalledWith(0, { optimization: 1 });
+
+    // 60 秒冷却期内不再重复上报
+    await svc.reportBudgetPeriodic(130_000);
+    expect(reportBudget).toHaveBeenCalledTimes(2);
+
+    // 满 60 秒后再次上报
+    dailyTokens.mockResolvedValueOnce(1_000_000);
+    await svc.reportBudgetPeriodic(165_000);
+    expect(reportBudget).toHaveBeenCalledTimes(3);
+    expect(reportBudget).toHaveBeenLastCalledWith(0.2, { optimization: 1 });
   });
 });

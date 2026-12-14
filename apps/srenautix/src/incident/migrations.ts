@@ -314,5 +314,23 @@ ALTER TABLE server.research_runs ADD CONSTRAINT research_runs_state_check
   NOT VALID;
 `,
     },
+    {
+      version: 14,
+      name: 'allow periodic model_recovered retries per incident version',
+      phase: 'expand',
+      sql: `
+-- 放宽 model_recovered 的唯一约束（ADR 0209、ADR 0176）：常规原因保持 (incident_id, incident_version, reason) 唯一；
+-- model_recovered 改为仅对活跃态（queued、leased）互斥，允许在冷却间隔后按新 run_id 定时补研判。
+-- N-1 版本通过 SELECT 判重而非 ON CONFLICT，放宽约束完全兼容
+ALTER TABLE server.research_queue
+  DROP CONSTRAINT IF EXISTS research_queue_incident_id_incident_version_reason_key;
+CREATE UNIQUE INDEX IF NOT EXISTS research_queue_unique_reason_idx
+  ON server.research_queue (incident_id, incident_version, reason)
+  WHERE reason <> 'model_recovered';
+CREATE UNIQUE INDEX IF NOT EXISTS research_queue_active_recovery_idx
+  ON server.research_queue (incident_id, incident_version)
+  WHERE reason = 'model_recovered' AND state IN ('queued', 'leased');
+`,
+    },
   ],
 };

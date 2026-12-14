@@ -7,8 +7,9 @@ import { Scheduler } from '../../src/scheduler/admission.js';
 import { newTestDb, type TestDb } from '../support/db.js';
 import { seedFiringIncident } from '../support/incidents.js';
 
-// 模型恢复后补研判（触发原因 model_recovered）：CCHP 11-09..11-11 模型账户余额不足，研判失败的事件停在阶段 A 的
-// "无法判定"，模型恢复后也不再研判。补研判只挑当前版本最近一次研判因模型失败的未恢复事件，每个版本只补一次
+// 模型恢复与额度耗尽后定期补研判（触发原因 model_recovered，ADR 0209）：
+// 按单事件冷却间隔（默认 2 小时）定期重试，放宽 model_recovered 唯一约束支持同版本多次重试，
+// 补齐 worker 侧日/兜底预算耗尽与 breaker_open（仍排除单次研判输入超限），且 0-token 失败运行不挤占每事件上限。
 
 const CLUSTER = 'recover';
 let db: TestDb;
@@ -18,7 +19,7 @@ let n = 0;
 const settings = {
   slots: 4,
   criticalReserved: 1,
-  maxRunsPerIncident: 3,
+  maxRunsPerIncident: 2,
   runWindowMs: 6 * 3600_000,
   stageTimeoutMs: 120_000,
   stormActiveAlerts: 200,
@@ -26,7 +27,10 @@ const settings = {
   stormWindowMs: 5 * 60_000,
   stormTopRoots: 3,
   maxRecoveries: 2,
+  recoveryRetryIntervalMs: 2 * 3600_000,
+  recoveryMaxAttempts: 3,
 };
+
 const routes = (enabled: boolean) =>
   scheduler.reportRoutes({
     workerId: 'w1',
@@ -35,28 +39,31 @@ const routes = (enabled: boolean) =>
   });
 
 /**
- * 一个未恢复事件与它的一次研判，状态与失败类型按参数。错误的形状与线上研判镜像相同：{kind, message}（契约 ResearchRun.error）
+ * 一个未恢复事件与它的一次研判，状态、失败类型、错误文案与发生距今时长按参数。
  */
 async function incidentWithRun(
   state: 'failed' | 'stage_a_only' | 'completed',
   kind: string | null,
-  runVersion = 1,
-): Promise<string> {
+  opts?: { runVersion?: number; ageMinutes?: number; message?: string; queueState?: 'done' | null },
+): Promise<{ incidentId: string; runId: string }> {
   const id = await seedFiringIncident(db.server, CLUSTER, ++n);
+  const runId = randomUUID();
+  const runVersion = opts?.runVersion ?? 1;
+  const ageMinutes = opts?.ageMinutes ?? 130;
+  const message = opts?.message ?? 'primary：模型服务返回 HTTP 402：402 billing/reserve: insufficient balance';
   await db.server.query(
     `INSERT INTO server.research_runs (run_id, incident_id, incident_version, reason, state, error, started_at, finished_at)
-     VALUES ($1, $2, $3, 'new_incident', $4, $5, now() - interval '1 hour', now() - interval '1 hour')`,
-    [
-      randomUUID(),
-      id,
-      runVersion,
-      state,
-      kind
-        ? JSON.stringify({ kind, message: 'primary：模型服务返回 HTTP 402：402 billing/reserve: insufficient balance' })
-        : null,
-    ],
+     VALUES ($1, $2, $3, 'new_incident', $4, $5, now() - make_interval(mins => $6), now() - make_interval(mins => $6))`,
+    [runId, id, runVersion, state, kind ? JSON.stringify({ kind, message }) : null, ageMinutes],
   );
-  return id;
+  if (opts?.queueState === 'done') {
+    await db.server.query(
+      `INSERT INTO server.research_queue (run_id, incident_id, incident_version, reason, severity, is_new, state, skip_reason, enqueued_at, finished_at)
+       VALUES ($1, $2, $3, 'new_incident', 'warning', true, 'done', $4, now() - make_interval(mins => $5), now() - make_interval(mins => $5))`,
+      [runId, id, runVersion, state === 'completed' ? null : state, ageMinutes],
+    );
+  }
+  return { incidentId: id, runId };
 }
 
 const queued = async (id: string) =>
@@ -75,44 +82,106 @@ beforeAll(async () => {
 beforeEach(async () => {
   scheduler = new Scheduler(db.server, settings, new ServerMetrics('server', false));
   await db.admin.query('DELETE FROM server.research_queue');
+  await db.admin.query('DELETE FROM server.research_runs');
 });
 
 afterAll(async () => {
   await db?.close();
 });
 
-describe('模型恢复后补研判', () => {
-  it('研判因模型不可用或输出无效而失败的未恢复事件入队一次；成功研判过的、确定性失败（单次研判超限、内部错误）不补', async () => {
+describe('模型恢复与额度耗尽后定期补研判（ADR 0209）', () => {
+  it('冷却期（2 小时）内不补；满 2 小时后补模型不可用、熔断、日/兜底预算耗尽与输出无效，不补单次超限与内部错误', async () => {
     routes(true);
-    const unavailable = await incidentWithRun('failed', 'model_unavailable');
-    const invalid = await incidentWithRun('failed', 'invalid_output');
-    const stageAOnly = await incidentWithRun('stage_a_only', 'model_unavailable');
-    const done = await incidentWithRun('completed', null);
-    const other = await incidentWithRun('failed', 'internal');
-    const tooLarge = await incidentWithRun('stage_a_only', 'budget_exhausted');
+    const { incidentId: fresh402 } = await incidentWithRun('failed', 'model_unavailable', { ageMinutes: 60 });
+    const { incidentId: unavailable } = await incidentWithRun('failed', 'model_unavailable');
+    const { incidentId: invalid } = await incidentWithRun('failed', 'invalid_output');
+    const { incidentId: stageAOnly } = await incidentWithRun('stage_a_only', 'model_unavailable');
+    const { incidentId: breakerOpen } = await incidentWithRun('stage_a_only', 'breaker_open');
+    const { incidentId: dailyBudget } = await incidentWithRun('stage_a_only', 'budget_exhausted', {
+      message: '当日模型 token 已用 5000000，达到上限 5000000',
+    });
+    const { incidentId: lastResortBudget } = await incidentWithRun('stage_a_only', 'budget_exhausted', {
+      message: '兜底路由当日已用 2000000 token，再发送约 5000 token 输入（输出上限 6000）会超过每日上限 2000000',
+    });
+    const { incidentId: perResearchOver } = await incidentWithRun('stage_a_only', 'budget_exhausted', {
+      message: '本次研判已用输入 140000 token，再发送约 20000 token 会超过上限 150000',
+    });
+    const { incidentId: done } = await incidentWithRun('completed', null);
+    const { incidentId: other } = await incidentWithRun('failed', 'internal');
 
-    const r = await scheduler.recoverModelFailures(10);
+    const r = await scheduler.recoverModelFailures(20);
     expect(r.map((x) => [x.incidentId, x.outcome]).sort()).toEqual(
       [
-        [invalid, 'queued'],
         [unavailable, 'queued'],
+        [invalid, 'queued'],
         [stageAOnly, 'queued'],
+        [breakerOpen, 'queued'],
+        [dailyBudget, 'queued'],
+        [lastResortBudget, 'queued'],
       ].sort(),
     );
-    expect(await queued(tooLarge)).toEqual([]);
-    expect(await queued(unavailable)).toEqual([{ reason: 'model_recovered', state: 'queued' }]);
+    expect(await queued(fresh402)).toEqual([]);
+    expect(await queued(perResearchOver)).toEqual([]);
     expect(await queued(done)).toEqual([]);
     expect(await queued(other)).toEqual([]);
 
-    // 已有排队中的研判、或这个版本已经补过：不再入队
-    expect(await scheduler.recoverModelFailures(10)).toEqual([]);
-    await db.admin.query("UPDATE server.research_queue SET state = 'done'");
+    // 已有排队中的研判：不再重复入队
+    expect(await scheduler.recoverModelFailures(20)).toEqual([]);
+  });
+
+  it('同版本重试失败后满 2 小时可再次触发，不受 max_runs_per_incident 误伤，且遵守 recoveryMaxAttempts 上限', async () => {
+    routes(true);
+    const { incidentId: id } = await incidentWithRun('failed', 'model_unavailable', {
+      ageMinutes: 300,
+      queueState: 'done',
+    });
+
+    // 模拟 3 次（等于 recoveryMaxAttempts=3）每 2 小时自动重试，均因 402 失败；
+    // 注意 maxRunsPerIncident=2，因 402 属于无结论失败，不应触发 capped
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const res = await scheduler.recoverModelFailures(10);
+      expect(res).toEqual([{ incidentId: id, outcome: 'queued' }]);
+
+      // 刚入队在队列里，立刻再扫不会重复入队
+      expect(await scheduler.recoverModelFailures(10)).toEqual([]);
+
+      // 模拟 worker 认领后再次因 402 失败结束
+      const latest = await db.admin.query<{ run_id: string }>(
+        "SELECT run_id FROM server.research_queue WHERE incident_id = $1 AND state = 'queued' ORDER BY enqueued_at DESC LIMIT 1",
+        [id],
+      );
+      const runId = latest.rows[0]!.run_id;
+      await db.admin.query(
+        "UPDATE server.research_queue SET state = 'done', skip_reason = 'failed', finished_at = now() WHERE run_id = $1",
+        [runId],
+      );
+      await db.admin.query(
+        `INSERT INTO server.research_runs (run_id, incident_id, incident_version, reason, state, error, started_at, finished_at)
+         VALUES ($1, $2, 1, 'model_recovered', 'failed', $3, now(), now())`,
+        [runId, id, JSON.stringify({ kind: 'model_unavailable', message: 'HTTP 402 Insufficient Balance' })],
+      );
+
+      // 刚失败不足 2 小时：处于冷却期，不触发下一次
+      expect(await scheduler.recoverModelFailures(10)).toEqual([]);
+
+      // 把刚才那轮的时间拨回 2 小时 10 分钟前，模拟过了 2 小时冷却
+      await db.admin.query(
+        "UPDATE server.research_queue SET enqueued_at = now() - interval '130 minutes', finished_at = now() - interval '130 minutes' WHERE run_id = $1",
+        [runId],
+      );
+      await db.admin.query(
+        "UPDATE server.research_runs SET started_at = now() - interval '130 minutes', finished_at = now() - interval '130 minutes' WHERE run_id = $1",
+        [runId],
+      );
+    }
+
+    // 已达到 recoveryMaxAttempts=3，第 4 次不再重试
     expect(await scheduler.recoverModelFailures(10)).toEqual([]);
   });
 
-  it('研判失败之后事件版本变了（成员进出）、新版本没有研判：按当前版本补', async () => {
+  it('研判失败之后事件版本变了（成员进出）、新版本没有研判：满冷却后按当前版本补', async () => {
     routes(true);
-    const id = await incidentWithRun('failed', 'model_unavailable');
+    const { incidentId: id } = await incidentWithRun('failed', 'model_unavailable');
     await db.server.query(
       "UPDATE server.incidents SET version = 3, body = jsonb_set(body, '{incident_version}', '3') WHERE incident_id = $1",
       [id],
@@ -125,16 +194,36 @@ describe('模型恢复后补研判', () => {
     expect(q.rows).toEqual([{ incident_version: 3 }]);
   });
 
-  it('准入时因没有可用路由而跳过的事件同样补研判', async () => {
-    const id = await seedFiringIncident(db.server, CLUSTER, ++n);
-    await db.server.query(
-      `INSERT INTO server.research_queue (run_id, incident_id, incident_version, reason, severity, is_new, state, skip_reason, finished_at)
-       VALUES ($1, $2, 1, 'new_incident', 'warning', true, 'skipped', 'no_model_route', now())`,
-      [randomUUID(), id],
-    );
+  it('准入时因没有可用路由或预算不足而跳过的事件，满 2 小时冷却且预算恢复后补研判', async () => {
+    const noRouteId = await seedFiringIncident(db.server, CLUSTER, ++n);
+    const budgetSkipId = await seedFiringIncident(db.server, CLUSTER, ++n);
+    const freshBudgetSkipId = await seedFiringIncident(db.server, CLUSTER, ++n);
+    for (const [id, skipReason, ageMins] of [
+      [noRouteId, 'no_model_route', 130],
+      [budgetSkipId, 'budget', 130],
+      [freshBudgetSkipId, 'budget', 30],
+    ] as const) {
+      await db.server.query(
+        `INSERT INTO server.research_queue (run_id, incident_id, incident_version, reason, severity, is_new, state, skip_reason, enqueued_at, finished_at)
+         VALUES ($1, $2, 1, 'new_incident', 'warning', true, 'skipped', $3, now() - make_interval(mins => $4), now() - make_interval(mins => $4))`,
+        [randomUUID(), id, skipReason, ageMins],
+      );
+    }
     routes(true);
+    // 预算仍 >= 80% 时不补
+    scheduler.budgetRatio = 0.85;
+    expect(await scheduler.recoverModelFailures(10)).toEqual([]);
+
+    // 预算恢复后补满冷却的两条，未满冷却的不补
+    scheduler.budgetRatio = 0;
     const r = await scheduler.recoverModelFailures(10);
-    expect(r).toContainEqual({ incidentId: id, outcome: 'queued' });
+    expect(r.map((x) => [x.incidentId, x.outcome]).sort()).toEqual(
+      [
+        [noRouteId, 'queued'],
+        [budgetSkipId, 'queued'],
+      ].sort(),
+    );
+    expect(await queued(freshBudgetSkipId)).toEqual([{ reason: 'new_incident', state: 'skipped' }]);
   });
 
   it('没有可用路由时不做任何事', async () => {

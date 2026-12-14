@@ -23,6 +23,19 @@ export const DEFAULT_AUTO_BENIGN_SKIP = {
   windowMs: 30 * 24 * 3600_000,
 } as const;
 
+/** 模型不可用或日额度耗尽后的默认补研判冷却间隔：2 小时（ADR 0209） */
+export const DEFAULT_RECOVERY_RETRY_INTERVAL_MS = 2 * 3600_000;
+/** 同一事件版本默认最多自动补研判次数（12 × 2h = 24 小时，ADR 0209） */
+export const DEFAULT_RECOVERY_MAX_ATTEMPTS = 12;
+
+/**
+ * worker 上报的 budget_exhausted 中属于“当日/兜底日额度耗尽”而非“单次研判输入超限”的判定（ADR 0209）：
+ * service.ts dailyGate 固定前缀「当日模型 token 」，session.ts checkLastResort 固定前缀「兜底路由当日」。
+ * budget.ts checkResearch（单次输入超限）前缀为「本次研判已用输入」，不重试。
+ */
+const dailyBudgetExhaustedSql = (alias: string) =>
+  `(${alias}.error->>'kind' = 'budget_exhausted' AND (${alias}.error->>'message' LIKE '当日模型 token%' OR ${alias}.error->>'message' LIKE '兜底路由当日%'))`;
+
 export interface BenignHistoryRow {
   incident_id: string;
   reason_code: FeedbackReasonCode | null;
@@ -104,6 +117,10 @@ export interface SchedulerSettings {
   };
   /** 业务影响告警匹配器（notify.business_impact_alerts）：命中任一活跃成员告警时禁止自动良性跳过 */
   businessImpactAlerts?: readonly AlertMatcher[];
+  /** 模型不可用或日额度耗尽后的补研判冷却间隔；省略时默认 2 小时（ADR 0209） */
+  recoveryRetryIntervalMs?: number;
+  /** 同一事件版本最多自动补研判次数；省略时默认 12 次（ADR 0209） */
+  recoveryMaxAttempts?: number;
 }
 
 /** 入队时跳过、只出阶段 A 的原因（server.research_queue.skip_reason），取原因码登记表的 research_skip 分组 */
@@ -196,35 +213,49 @@ export class Scheduler {
   }
 
   /**
-   * 模型恢复后补研判（触发原因 model_recovered）：仍在触发的 critical 与 warning 事件，最近一次研判因模型不可用
-   * 或输出无效而失败、或最近一次入队因没有可用路由或预算不足而跳过，并且现在没有排队中的研判。只在有可用路由、预算低于 80%、
-   * 不在风暴模式时运行；(事件, 版本, 原因) 唯一，所以每个版本最多补一次，每事件的研判上限照常生效。
-   * 之前这类事件停在阶段 A 的"无法判定"，模型恢复后也不再研判（CCHP 11-09..11-11 余额不足期间的 89 次失败）。
+   * 模型恢复与额度耗尽后定期补研判（触发原因 model_recovered，ADR 0209）：
+   * 仍在触发的 critical 与 warning 事件，最近一次研判因模型不可用、熔断、当日/兜底预算耗尽或输出无效而无结论，
+   * 或最近一次入队因没有可用路由或预算不足而跳过，且距离最近一次尝试或跳过已满冷却间隔（默认 2 小时）、
+   * 当前没有排队/运行中的研判、同版本重试次数未达上限（默认 12 次）。
+   * 只在有可用路由、预算低于 80%、不在风暴模式时运行；单次研判输入超限（per_research_input_tokens）与内部错误不重试。
    */
   async recoverModelFailures(limit: number): Promise<Array<{ incidentId: string; outcome: AdmissionOutcome }>> {
     if (this.modelRoutes().usable !== true || this.budgetRatio >= 0.8 || this.storm) {
       return [];
     }
+    const cooldownSecs = (this.s.recoveryRetryIntervalMs ?? DEFAULT_RECOVERY_RETRY_INTERVAL_MS) / 1000;
+    const maxAttempts = this.s.recoveryMaxAttempts ?? DEFAULT_RECOVERY_MAX_ATTEMPTS;
     const r = await this.pool.query<{ body: Incident }>(
       // 看事件最近一次研判与最近一次入队，不限当前版本：版本常在研判失败之后变化（成员进出），新版本没有触发研判。
-      // 研判镜像的错误是 {kind, message}（契约 ResearchRun.error）
+      // 冷却按研判镜像与队列记录中较晚的时间计算，防止失败或被跳过后在冷却期内高频空转。
       `SELECT i.body FROM server.incidents i
         WHERE i.state = 'firing' AND NOT i.suppressed AND i.severity IN ('critical', 'warning')
           AND NOT EXISTS (SELECT 1 FROM server.research_queue q
                            WHERE q.incident_id = i.incident_id
-                             AND (q.state IN ('queued', 'leased') OR (q.incident_version = i.version AND q.reason = 'model_recovered')))
+                             AND q.state IN ('queued', 'leased'))
+          AND (SELECT count(*)::int FROM server.research_queue q
+                WHERE q.incident_id = i.incident_id
+                  AND q.incident_version = i.version
+                  AND q.reason = 'model_recovered') < $3
+          AND GREATEST(
+                COALESCE((SELECT max(COALESCE(r.finished_at, r.started_at)) FROM server.research_runs r
+                           WHERE r.incident_id = i.incident_id), '-infinity'::timestamptz),
+                COALESCE((SELECT max(COALESCE(q.finished_at, q.enqueued_at)) FROM server.research_queue q
+                           WHERE q.incident_id = i.incident_id), '-infinity'::timestamptz)
+              ) <= now() - make_interval(secs => $2)
           AND (
             EXISTS (SELECT 1 FROM (SELECT r.state, r.error FROM server.research_runs r
                                      WHERE r.incident_id = i.incident_id ORDER BY r.started_at DESC LIMIT 1) last
                      WHERE last.state IN ('failed', 'stage_a_only')
-                       AND last.error->>'kind' IN ('model_unavailable', 'invalid_output', 'output_truncated'))
+                       AND (last.error->>'kind' IN ('model_unavailable', 'breaker_open', 'invalid_output', 'output_truncated')
+                            OR ${dailyBudgetExhaustedSql('last')}))
             OR EXISTS (SELECT 1 FROM (SELECT q.state, q.skip_reason FROM server.research_queue q
                                         WHERE q.incident_id = i.incident_id ORDER BY q.enqueued_at DESC LIMIT 1) lq
                         WHERE lq.state = 'skipped' AND lq.skip_reason IN ('no_model_route', 'budget'))
           )
         ORDER BY i.severity = 'critical' DESC, i.first_firing_at DESC
         LIMIT $1`,
-      [limit],
+      [limit, cooldownSecs, maxAttempts],
     );
     const out: Array<{ incidentId: string; outcome: AdmissionOutcome }> = [];
     for (const { body } of r.rows) {
@@ -299,7 +330,9 @@ export class Scheduler {
     }
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`research:${inc.incident_id}`]);
     const dup = await c.query<{ run_id: string }>(
-      'SELECT run_id FROM server.research_queue WHERE incident_id = $1 AND incident_version = $2 AND reason = $3',
+      reason === 'model_recovered'
+        ? "SELECT run_id FROM server.research_queue WHERE incident_id = $1 AND incident_version = $2 AND reason = $3 AND state IN ('queued', 'leased')"
+        : 'SELECT run_id FROM server.research_queue WHERE incident_id = $1 AND incident_version = $2 AND reason = $3',
       [inc.incident_id, inc.incident_version, reason],
     );
     if (dup.rows[0]) {
@@ -338,9 +371,18 @@ export class Scheduler {
         return skip('storm');
       }
     }
+    // 计入每事件 6 小时上限的次数时，排除因模型不可用、熔断或当日/兜底预算耗尽导致未产出结论的运行（ADR 0209），
+    // 避免余额/额度短暂耗尽把配额打满，导致恢复后补研判被 capped 挡住
     const used = await c.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM server.research_queue WHERE incident_id = $1 AND state IN ('leased', 'done')
-         AND enqueued_at > now() - make_interval(secs => $2)`,
+      `SELECT count(*)::int AS n FROM server.research_queue q
+        WHERE q.incident_id = $1 AND q.state IN ('leased', 'done')
+          AND q.enqueued_at > now() - make_interval(secs => $2)
+          AND NOT EXISTS (
+            SELECT 1 FROM server.research_runs r
+             WHERE r.run_id = q.run_id
+               AND r.state IN ('failed', 'stage_a_only')
+               AND (r.error->>'kind' IN ('model_unavailable', 'breaker_open') OR ${dailyBudgetExhaustedSql('r')})
+          )`,
       [inc.incident_id, this.s.runWindowMs / 1000],
     );
     if ((used.rows[0]?.n ?? 0) >= this.s.maxRunsPerIncident) {
