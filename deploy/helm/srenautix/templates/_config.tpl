@@ -422,6 +422,7 @@ notify:
   digest:
     external_roots:
       enabled: {{ .enabled }}
+      mode: {{ .mode }}
       period: {{ .period }}
       grace: {{ .grace }}
       components: {{ toJson .components }}

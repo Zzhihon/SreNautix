@@ -241,6 +241,7 @@ describe('推送判定', () => {
     severities: ['critical', 'warning'],
     external: {
       enabled: true,
+      handoff: false,
       periodMs: 3_600_000,
       components: ['Deployment:shop/web'],
       alertLabels: {},

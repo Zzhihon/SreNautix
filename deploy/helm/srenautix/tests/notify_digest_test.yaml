@@ -16,12 +16,13 @@ tests:
     asserts:
       - matchRegex:
           path: 'data["config.yaml"]'
-          pattern: '(?m)^notify:\n  digest:\n    external_roots:\n      alert_labels: \{\}\n      business_impact:\n        alert_labels: \{\}\n        impact_cards: true\n        topology_hops: 6\n        within: 30m\n      components: \[\]\n      enabled: true\n      grace: 30s\n      period: 1h$'
+          pattern: '(?m)^notify:\n  digest:\n    external_roots:\n      alert_labels: \{\}\n      business_impact:\n        alert_labels: \{\}\n        impact_cards: true\n        topology_hops: 6\n        within: 30m\n      components: \[\]\n      enabled: true\n      grace: 30s\n      mode: digest\n      period: 1h$'
 
   - it: values 的驼峰键写成 server 配置的下划线键
     set:
       notifyDigest:
         externalRoots:
+          mode: handoff
           period: 30m
           grace: 90s
           components: [component:provider]
@@ -30,6 +31,7 @@ tests:
     template: templates/role-resources.yaml
     documentSelector: {path: metadata.name, value: t-srenautix-server-config}
     asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^      mode: handoff$'}
       - matchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^      period: 30m$'}
       - matchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^      grace: 90s$'}
       - matchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^      components:\n      - component:provider$'}

@@ -255,9 +255,12 @@ const T = {
     candidates: (n: number, s: number, m: number | null) =>
       `${n} 个候选，第一名得分 ${s.toFixed(2)}，与第二名分差 ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: '处置：',
+    briefJudgment: '判断：',
     briefImpact: '影响：',
     briefNext: '下一步：',
     head: {
+      stageA: '阶段 A 异常：',
+      afterChange: (change: string, at: string, grade: string) => `；之前有${change}（${at}，${grade}）`,
       pending: '模型研判中',
       failed: '模型研判失败',
       none: '没有模型研判',
@@ -301,7 +304,6 @@ const T = {
     samplesOther: '其他',
     controlsLine: (n: number, a: number, k: number, u: number) =>
       `对照：同一入口上的其他 ${n} 个对象，${a} 个异常，${k} 个正常，${u} 个无法判定`,
-    summary: '摘要：',
     undeterminedReason: '无法判定的原因：',
     hypotheses: '假设：',
     hypStats: (s: number, c: number, k: number) => `支持证据 ${s}、相反卡 ${c}、检查 ${k} 项`,
@@ -506,9 +508,12 @@ const T = {
     candidates: (n: number, s: number, m: number | null) =>
       `${n} candidates, top score ${s.toFixed(2)}, margin to the second ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: 'Disposition: ',
+    briefJudgment: 'Judgement: ',
     briefImpact: 'Impact: ',
     briefNext: 'Next: ',
     head: {
+      stageA: 'stage A abnormal: ',
+      afterChange: (change: string, at: string, grade: string) => `; preceded by ${change} (${at}, ${grade})`,
       pending: 'model research in progress',
       failed: 'model research failed',
       none: 'no model research',
@@ -553,7 +558,6 @@ const T = {
     samplesOther: 'other',
     controlsLine: (n: number, a: number, k: number, u: number) =>
       `control: ${n} other objects behind the same entry, ${a} abnormal, ${k} normal, ${u} undeterminable`,
-    summary: 'summary: ',
     undeterminedReason: 'why undetermined: ',
     hypotheses: 'Hypotheses:',
     hypStats: (s: number, c: number, k: number) => `${s} supporting, ${c} contrary, ${k} checks`,
@@ -1107,13 +1111,29 @@ function signalsBlocks(x: Ctx, cards: readonly EvidenceResult[]): NotifyBlock[] 
 
 /** 结论块的影响行最多列出的项数 */
 const HEAD_IMPACT_ITEMS = 3;
+/** 结论块里一条卡片说明最多的字数：说明来自领域包，个别卡片的说明有两三百字 */
+const HEAD_SAY_MAX = 120;
+
+/** 卡片判为异常的说明：命中的条件的 say，没有时为规则判定的原因；不是规则判定（无数据、报错）时为 null */
+function abnormalSay(r: EvidenceResult): string | null {
+  const said =
+    (r.conditions ?? []).find((c) => c.outcome === 'hit')?.say ?? (r.reason.kind === 'rule' ? r.reason.text : null);
+  return said ? clipText(said, HEAD_SAY_MAX) : null;
+}
+
+function clipText(s: string, max: number): string {
+  const chars = [...s.trim()];
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
+}
 
 /**
  * 结论块的影响行：影响面上异常的卡在前，其次是异常的业务关键信号（已按类别与严重程度排序），每种检查一项。
- * 只列有主值与阈值的卡，读者在首屏就能看出超出多少；接近阈值的正常卡、没有阈值的卡与告警条件卡
- * （card_id 以 /condition 结尾，只复述告警本身）留在折叠的详情里。每项为“对象 卡片标题 数值（阈值 x）”
+ * 每项写“对象 卡片标题：命中条件的说明”（ADR 0210）：说明写的是这张卡为什么异常，例如“2 个容器被 OOM 终止”；
+ * 卡片的主值不一定是命中的那个条件（内存卡的主值是占 limit 的比例，命中的是 OOM），只写主值与阈值会把没超阈值的
+ * 数字当成影响。没有说明时写“对象 卡片标题 数值（阈值 x）”，主值或阈值也没有的卡不列。告警条件卡（card_id 以
+ * /condition 结尾，只复述告警本身）留在折叠的详情里
  */
-function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): NotifyRun[] {
+function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): { runs: NotifyRun[]; titles: Set<string> } {
   const t = x.t;
   const seen = new Set<string>();
   const parts: NotifyRun[][] = [];
@@ -1123,16 +1143,76 @@ function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): NotifyRun[] {
     }
     // 同一检查在多个对象上异常时（例如 gateway 与它的各个 Pod）只写最先排到的一项
     const title = cardTitle(r, x.lang);
-    if (seen.has(title) || r.card_id.endsWith('/condition') || !r.value || typeof r.threshold !== 'number') {
+    if (seen.has(title) || r.card_id.endsWith('/condition')) {
+      continue;
+    }
+    const said = abnormalSay(r);
+    if (!said && (!r.value || typeof r.threshold !== 'number')) {
       continue;
     }
     seen.add(title);
     const obj = signalObject(x, r);
     const runs: NotifyRun[] = [P(obj ? `${obj} ${title}` : title)];
-    runs.push(P(' '), C(r.value), P(t.head.threshold(fmtNum(r.threshold, r.unit))));
+    if (said) {
+      runs.push(P(t.colon), P(said));
+    } else {
+      runs.push(P(' '), C(r.value!), P(t.head.threshold(fmtNum(r.threshold!, r.unit))));
+    }
     parts.push(runs);
   }
-  return joinRuns(parts, t.head.item);
+  return { runs: joinRuns(parts, t.head.item), titles: seen };
+}
+
+/** 阶段 A 判断最多引用的异常卡数 */
+const JUDGMENT_CARDS = 2;
+
+/**
+ * 没有模型摘要与规则判定时结论块的判断行（ADR 0210），全部取自阶段 A 的确定性数据：根因候选上异常的卡在前、
+ * 其次按异常起点从早到晚，最多两张，每张写“对象 卡片标题：命中条件的说明”；事件之前有强关联的变更时接着写变更与时刻。
+ * 影响行已经列出的检查（按卡片标题，同一检查在 Pod 与它的控制器上各有一张卡）不再重复。没有可写的内容时为空
+ */
+function stageAJudgment(
+  x: Ctx,
+  cards: readonly EvidenceResult[],
+  root: string | null,
+  shownTitles: ReadonlySet<string>,
+): NotifyRun[] {
+  const t = x.t;
+  const onset = (r: EvidenceResult) => (r.anomaly_started_at ? ms(r.anomaly_started_at) : Number.POSITIVE_INFINITY);
+  const refNo = (r: EvidenceResult) => Number(r.ref.split(':')[1] ?? 0);
+  const picked = cards
+    .filter((r) => r.verdict === 'abnormal' && !r.card_id.endsWith('/condition'))
+    .map((r) => ({ r, said: abnormalSay(r) }))
+    .filter((c): c is { r: EvidenceResult; said: string } => c.said !== null)
+    .sort(
+      (a, b) =>
+        Number(entityKey(b.r) === root) - Number(entityKey(a.r) === root) ||
+        onset(a.r) - onset(b.r) ||
+        refNo(a.r) - refNo(b.r),
+    );
+  const seen = new Set<string>(shownTitles);
+  const parts: NotifyRun[][] = [];
+  for (const { r, said } of picked) {
+    const title = cardTitle(r, x.lang);
+    if (parts.length >= JUDGMENT_CARDS || seen.has(title)) {
+      continue;
+    }
+    seen.add(title);
+    const obj = signalObject(x, r);
+    parts.push([P(`${obj ? `${obj} ${title}` : title}${t.colon}${said}`)]);
+  }
+  if (!parts.length) {
+    return [];
+  }
+  const runs: NotifyRun[] = [P(t.head.stageA), ...joinRuns(parts, t.head.item)];
+  const first = ms(x.inc.first_firing_at);
+  const strong = x.inc.changes
+    .filter((c) => linkOf(x.inc, c)?.grade === 'high' && ms(c.time) <= first)
+    .sort((a, b) => ms(b.time) - ms(a.time))[0];
+  if (strong) {
+    runs.push(P(t.head.afterChange(changeTitle(t, strong, x.inc), clock(strong.time, x.day), t.changeGrade.high)));
+  }
+  return runs;
 }
 
 // ---- 研判 ----
@@ -1657,7 +1737,8 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
   // ---- 症状短语：头条告警组（ADR 0190）；目录标题优先 ----
   const titleOf = (a: Alert) => i.alertTitle?.(a) ?? a.alertname;
   const firing = members.filter((m) => m.status === 'firing');
-  const pool = headlineMembers(members);
+  // 合并后的事件没有仍在其中的成员，症状短语取合并前的全部成员，标题不会只剩根因
+  const pool = headlineMembers(members.length ? members : inc.members);
   const symptoms = [
     ...new Set(
       pool.map((m) => {
@@ -1940,9 +2021,6 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
       keyIssue.push(...sampleLines(t, i.language, chosen.mechanism_refs ?? [], cards, (c) => why('stage_a', c)));
       keyIssue.push(...controlLines(t, cards));
     }
-    if (out.summary) {
-      keyIssue.push(text([I(`${t.model}${t.summary}${out.summary}`)], { model: true, scope: 'full' }));
-    }
     if (i.researchRootMismatch && out.conclusion.root_component && inc.root.component) {
       const mismatch = t.rootMismatch(
         shortName(out.conclusion.root_component, names),
@@ -2070,7 +2148,7 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
     }
   }
   conclusionRuns.push(...dispositionRuns);
-  const headImpact = impactRuns(x, [
+  const { runs: headImpact, titles: impactTitles } = impactRuns(x, [
     ...impactCards,
     ...businessSignals([...cards.values()])
       .filter((s) => !s.near)
@@ -2090,8 +2168,26 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
   } else if (i.stageA?.runbooks.length) {
     nextRuns = [P(t.head.runbook), ...codeList(i.stageA.runbooks.slice(0, 2), t.list)];
   }
+  // 判断行（ADR 0210）：结论行只有档位与根因，这一行写出判断本身。模型的结论摘要优先；没有时为规则判定的机制，
+  // 再没有时（模型研判中、失败或没有研判）为阶段 A 的异常卡与强关联的变更
+  const ruleMechanism =
+    !out && rules[0]
+      ? (rules[0].mechanism[i.language === 'zh' ? 'zh-CN' : 'en'] ??
+        rules[0].mechanism['zh-CN'] ??
+        rules[0].mechanism.en ??
+        '')
+      : '';
+  const judgment: NotifyBlock | null = out?.summary
+    ? text([P(t.briefJudgment), I(`${t.model}${out.summary}`)], { model: true })
+    : ruleMechanism
+      ? text([P(t.briefJudgment), P(ruleMechanism)])
+      : (() => {
+          const runs = stageAJudgment(x, stageCards, root, impactTitles);
+          return runs.length ? text([P(t.briefJudgment), ...runs]) : null;
+        })();
   const brief: NotifyBlock[] = [
     text(conclusionRuns),
+    ...(judgment ? [judgment] : []),
     ...(headImpact.length ? [text([P(t.briefImpact), ...headImpact])] : []),
     ...(nextRuns ? [text([P(t.briefNext), ...nextRuns], { model: nextByModel })] : []),
   ];

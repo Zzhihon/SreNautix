@@ -142,11 +142,16 @@ export class NotifyEngine {
   private async recordWithheld(all: readonly DesiredIncidentMessage[]): Promise<void> {
     const flagged = new Map<
       string,
-      { version: number; code: 'withheld_planned_retirement' | 'withheld_external_digest' }
+      {
+        version: number;
+        code: 'withheld_planned_retirement' | 'withheld_external_handoff' | 'withheld_external_digest';
+      }
     >();
     for (const d of all) {
       if (d.withheld === 'planned_retirement') {
         flagged.set(d.incidentId, { version: d.message.incident_version, code: 'withheld_planned_retirement' });
+      } else if (d.withheld === 'external_handoff') {
+        flagged.set(d.incidentId, { version: d.message.incident_version, code: 'withheld_external_handoff' });
       } else if (d.digest === 'external') {
         flagged.set(d.incidentId, { version: d.message.incident_version, code: 'withheld_external_digest' });
       }
@@ -251,7 +256,8 @@ export class NotifyEngine {
   private async syncChat(a: ChannelAdapter, chat: ChatTarget, all: DesiredIncidentMessage[], now: Date): Promise<void> {
     const existing = await this.store.messages(a.channel, chat.chat, 'incident');
     const byIncident = new Map(existing.map((m) => [m.incidentId as string, m]));
-    // 外部上游的事件进入周期汇总（ADR 0147），计划内退役的事件不推送（ADR 0167），都不单独发消息；之前已经发出的消息照常编辑
+    // 外部上游的事件进入周期汇总（ADR 0147）或交给其他系统（ADR 0210），计划内退役的事件不推送（ADR 0167），都不单独
+    // 发消息；之前已经发出的消息照常编辑
     const desired = all.filter((d) => (d.digest !== 'external' && !d.withheld) || byIncident.has(d.incidentId));
     for (const m of existing) {
       if (m.externalId) {

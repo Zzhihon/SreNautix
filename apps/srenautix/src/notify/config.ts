@@ -24,6 +24,7 @@ const labelMatch = z.record(z.string().min(1), z.array(z.string().min(1)).min(1)
 
 const EXTERNAL_ROOTS_DEFAULT = {
   enabled: true,
+  mode: 'digest' as 'digest' | 'handoff',
   period: '1h',
   grace: '30s',
   components: [] as string[],
@@ -40,10 +41,13 @@ const EXTERNAL_ROOTS_DEFAULT = {
 // 同时有与这个上游事件相关的业务影响（ADR 0150：notify.business_impact_alerts 定义的业务影响告警（ADR 0166），或
 // impact_cards 为 true 时其他事件异常的影响卡，在上游事件开始后 within 之内开始，或组件沿依赖边 topology_hops 跳以内到达
 // 上游根因；本事件异常的影响卡）时照常即时推送。grace 是周期结束后等待多久再统计与发送（0s 到 120s），只影响 server
-// 发送汇总的时刻
+// 发送汇总的时刻。
+// mode 为 handoff 时（ADR 0210）外部上游交给其他系统（例如 GatePulse）通知：这类事件不推送、不汇总、不开 issue，
+// 不论有没有业务影响；business_impact 与 period、grace 不再起作用
 const externalRoots = z
   .object({
     enabled: z.boolean().default(true),
+    mode: z.enum(['digest', 'handoff']).default('digest'),
     period: duration.default('1h'),
     grace: duration.default('30s'),
     components: z.array(z.string().min(1)).default([]),
@@ -97,6 +101,7 @@ export function externalRootSettings(
 ): ExternalRootSettings {
   return {
     enabled: xr.enabled,
+    handoff: xr.mode === 'handoff',
     periodMs: parseDuration(`${path}.period`, xr.period),
     components: xr.components,
     alertLabels: xr.alert_labels,

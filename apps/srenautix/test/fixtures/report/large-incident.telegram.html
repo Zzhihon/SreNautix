@@ -1,7 +1,8 @@
 [影子] <b>[严重] StatefulSet:acme-prod/gateway：KubeContainerOOMKilled、KubePdbBlockingEviction</b>
 未恢复 · 首次触发 2026-10-20 15:50 UTC
 结论：<b>可能</b> · 根因 <code>StatefulSet:acme-prod/gateway</code> · 处置：<b>升级</b>
-影响：gateway 内存占 limit 与 OOM <code>96.5%</code>（阈值 90.0%）；control CPU 限流 <code>79.8%</code>（阈值 25.0%）
+判断：<i>【模型】根因最可能是 gateway 的 canary 变更导致 Pod 被 OOMKilled 并长期不就绪，进而触发 PDB 阻塞与滚动停滞；第一步应先解除 gateway 的 PDB 阻塞并暂停问题 rollout，让副本恢复。</i>
+影响：gateway 内存占 limit 与 OOM：working set 峰值 97%；control CPU 限流：限流比例峰值 80%；control Deployment 发布：窗口内 spec 变更 2 次
 下一步：<i>【模型】暂停 acme-prod 中 control、worker、gateway 所在 Application 的 rollout</i>
 
 <blockquote expandable>事件 <code>StatefulSet:acme-prod/gateway:2026-10-20T15:50:00Z</code>
@@ -47,13 +48,13 @@
 - <code>component:acme-prod/worker</code>（逻辑组件，没有拓扑边） ⇒ 告警 AcmeWorkerNoAvailableReplicas
 
 <b>解决方案</b>
-- r1 <i>【模型】暂停 acme-prod 中 control、worker、gateway 所在 Application 的 rollout</i>
+- <code>r1</code> <i>【模型】暂停 acme-prod 中 control、worker、gateway 所在 Application 的 rollout</i>
   验证：card:31 重跑后转为正常
-- r2 <i>【模型】重建 gateway-4 并确认就绪</i> · pod_restart
+- <code>r2</code> <i>【模型】重建 gateway-4 并确认就绪</i> · <code>pod_restart</code>
   验证：执行后 300 秒内：原 Pod 已移除，控制器有新的就绪 Pod，就绪副本数回到驱逐前
-- r3 <i>【模型】检查 gateway 内存 limit 与 canary 镜像的常驻内存</i>
+- <code>r3</code> <i>【模型】检查 gateway 内存 limit 与 canary 镜像的常驻内存</i>
   验证：card:38 重跑后转为正常
-runbook：argocd/argocd.md、workload/workload.md
+runbook：<code>argocd/argocd.md</code>、workload/workload.md
 
 <b>证据链</b>
 <b>h3 StatefulSet:acme-prod/gateway</b> · 支持 · 支持证据 22、相反卡 3、检查 1 项
@@ -64,6 +65,4 @@ runbook：argocd/argocd.md、workload/workload.md
   - − card:25 <b>持续 Pending</b> · Pod:acme-prod/gateway-3：值 0，未命中异常条件 · 15:36–16:16 · 正常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-25">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=max%20by%20(namespace%2C%20pod)%20(kube_pod_status_phase%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cphase%3D%22Pending%22%2Cpod%3D%22gateway-3%22%7D)&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A16%3A00.000Z">查询</a>
   - − card:51 <b>持续 Pending</b> · Pod:acme-prod/gateway-0：值 0，未命中异常条件 · 15:34–16:14 · 正常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-51">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=max%20by%20(namespace%2C%20pod)%20(kube_pod_status_phase%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cphase%3D%22Pending%22%2Cpod%3D%22gateway-0%22%7D)&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A14%3A00.000Z">查询</a>
   - 其余 1 张见控制台
-  - 成员告警 4 条：<a href="https://grafana.example.test/explore?schemaVersion=1&amp;orgId=1&amp;panes=%7B%22a%22%3A%7B%22datasource%22%3A%22victoriametrics%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22prometheus%22%2C%22uid%22%3A%22victoriametrics%22%7D%2C%22expr%22%3A%22sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_throttled_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-3-0%5C%22%2Ccontainer!%3D%5C%22%5C%22%7D%5B5m%5D))%20%2F%20sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-3-0%5C%22%7D%5B5m%5D))%20%3E%200.25%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D">KubeContainerOOMKilled</a>、<a href="https://grafana.example.test/explore?schemaVersion=1&amp;orgId=1&amp;panes=%7B%22a%22%3A%7B%22datasource%22%3A%22victoriametrics%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22prometheus%22%2C%22uid%22%3A%22victoriametrics%22%7D%2C%22expr%22%3A%22sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_throttled_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-4%5C%22%2Ccontainer!%3D%5C%22%5C%22%7D%5B5m%5D))%20%2F%20sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-4%5C%22%7D%5B5m%5D))%20%3E%200.25%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D">KubeStatefulSetReplicasNotReady</a>、<a href="https://grafana.example.test/explore?schemaVersion=1&amp;orgId=1&amp;panes=%7B%22a%22%3A%7B%22datasource%22%3A%22victoriametrics%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22prometheus%22%2C%22uid%22%3A%22victoriametrics%22%7D%2C%22expr%22%3A%22sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_throttled_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-6%5C%22%2Ccontainer!%3D%5C%22%5C%22%7D%5B5m%5D))%20%2F%20sum%20by%20(namespace%2C%20pod)%20(rate(container_cpu_cfs_periods_total%7Bnamespace%3D%5C%22acme-prod%5C%22%2Cpod%3D%5C%22gateway-6%5C%22%7D%5B5m%5D))%20%3E%200.25%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D">KubePdbBlockingEviction</a>、AcmePostDeployAnomaly
-<b>已执行的检查</b>
 …其余内容见控制台</blockquote>

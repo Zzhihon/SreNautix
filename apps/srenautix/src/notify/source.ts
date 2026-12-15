@@ -336,12 +336,15 @@ export class PgMessageSource implements MessageSource {
           ? { ...input, upstreamImpact: c.impact.map((x) => impactLine(x, input.language, inc.component_names)) }
           : input,
       );
+      const handoff = !!c?.external && !!this.external?.s.handoff;
       return {
-        ...(c?.external && !c.impact.length ? { digest: 'external' as const } : {}),
-        // 全部告警由计划内的退役解释（ADR 0167）：不推送新消息
-        ...(input.stageA?.disposition_reason === 'planned_retirement'
-          ? { withheld: 'planned_retirement' as const }
-          : {}),
+        ...(c?.external && !c.impact.length && !handoff ? { digest: 'external' as const } : {}),
+        // 全部告警由计划内的退役解释（ADR 0167），或外部上游交给其他系统通知（ADR 0210）：不推送新消息
+        ...(handoff
+          ? { withheld: 'external_handoff' as const }
+          : input.stageA?.disposition_reason === 'planned_retirement'
+            ? { withheld: 'planned_retirement' as const }
+            : {}),
         incidentId: inc.incident_id,
         clusterId: inc.cluster_id,
         label: inc.label,
@@ -404,12 +407,15 @@ export class PgMessageSource implements MessageSource {
     if (!r.rows.length) {
       return null;
     }
-    const firing = await this.pool.query<{ body: Incident; report: StageAReport }>(
-      `SELECT i.body, s.body AS report FROM server.incidents i
-         JOIN LATERAL (SELECT body FROM server.stage_a_reports WHERE incident_id = i.incident_id ORDER BY incident_version DESC LIMIT 1) s ON true
-        WHERE i.cluster_id = $1 AND i.state = 'firing' AND NOT i.suppressed AND i.incident_id <> $2`,
-      [r.rows[0]!.body.cluster_id, incidentId],
-    );
+    // 其他触发中的事件只用于判定业务影响；交给其他系统通知时（ADR 0210）不判定业务影响，不读
+    const firing = this.external.s.handoff
+      ? { rows: [] }
+      : await this.pool.query<{ body: Incident; report: StageAReport }>(
+          `SELECT i.body, s.body AS report FROM server.incidents i
+             JOIN LATERAL (SELECT body FROM server.stage_a_reports WHERE incident_id = i.incident_id ORDER BY incident_version DESC LIMIT 1) s ON true
+            WHERE i.cluster_id = $1 AND i.state = 'firing' AND NOT i.suppressed AND i.incident_id <> $2`,
+          [r.rows[0]!.body.cluster_id, incidentId],
+        );
     const inputs = await this.reports.inputs([...r.rows, ...firing.rows], 'zh');
     const c = (await this.external.classify(inputs)).get(incidentId);
     if (!c?.external || c.impact.length) {

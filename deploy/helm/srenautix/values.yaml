@@ -251,6 +251,9 @@ ingest:
 notifyDigest:
   externalRoots:
     enabled: true
+    # digest：周期汇总（上文）；handoff：外部上游交给其他系统（例如 GatePulse）通知，这类事件不推送、不汇总、不开 issue，
+    # 不论有没有业务影响（ADR 0210），period、grace 与 businessImpact 不再起作用
+    mode: digest
     period: 1h
     # 周期结束后等待多久再统计与发送（0s 到 120s）：给周期末尾开始的事件留出入库的时间，之后才入库的事件进入下一条汇总
     grace: 30s

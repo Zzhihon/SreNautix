@@ -309,7 +309,8 @@ export class IssueService {
       if (!row || row.state !== 'pending') {
         return;
       }
-      // 外部上游的事件（ADR 0147）：进入周期汇总，不开 issue；需要改仓库的修复提议（repo_change）照常开
+      // 外部上游的事件（ADR 0147、0210）：进入周期汇总或交给其他系统通知，不开 issue；需要改仓库的修复提议
+      // （repo_change）照常开
       const external = row.reason === 'escalate' ? await this.externalOf(incidentId) : null;
       if (external === 'firing') {
         await c.query(
