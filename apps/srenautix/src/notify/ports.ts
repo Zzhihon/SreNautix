@@ -32,10 +32,10 @@ export interface DesiredIncidentMessage {
    */
   digest?: 'external' | null;
   /**
-   * planned_retirement：阶段 A 判为 ignore，全部告警由计划内的退役解释（ADR 0167），不推送新消息；已经有消息的事件照常编辑。
-   * 省略或 null 时照常推送
+   * planned_retirement：阶段 A 判为 ignore，全部告警由计划内的退役解释（ADR 0167）；external_handoff：根因是外部上游，
+   * 交给其他系统通知（ADR 0210）。都不推送新消息；已经有消息的事件照常编辑。省略或 null 时照常推送
    */
-  withheld?: 'planned_retirement' | null;
+  withheld?: 'planned_retirement' | 'external_handoff' | null;
 }
 
 /** 按钮作用的对象：kind 与 NotifyButton.kind 一致。 */

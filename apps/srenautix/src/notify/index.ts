@@ -157,12 +157,14 @@ export class NotifyService {
       prefix: deps.config.prefix,
       consoleUrl: deps.publicUrl,
       digestRetentionMs: parseDuration('notify.resolved_retention', deps.config.resolved_retention),
-      externalDigest: deps.config.digest.external_roots.enabled
-        ? {
-            periodMs: parseDuration('notify.digest.external_roots.period', deps.config.digest.external_roots.period),
-            graceMs: parseDuration('notify.digest.external_roots.grace', deps.config.digest.external_roots.grace),
-          }
-        : null,
+      // 交给其他系统通知时（ADR 0210）不发周期汇总
+      externalDigest:
+        deps.config.digest.external_roots.enabled && deps.config.digest.external_roots.mode === 'digest'
+          ? {
+              periodMs: parseDuration('notify.digest.external_roots.period', deps.config.digest.external_roots.period),
+              graceMs: parseDuration('notify.digest.external_roots.grace', deps.config.digest.external_roots.grace),
+            }
+          : null,
       isLeader: deps.isLeader,
       now: this.now,
     });

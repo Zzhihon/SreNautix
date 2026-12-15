@@ -23,6 +23,8 @@ import type { ComposeInput } from './compose.js';
 
 export interface ExternalRootSettings {
   enabled: boolean;
+  /** 外部上游交给其他系统通知（ADR 0210）：不判定业务影响，不推送、不汇总、不开 issue */
+  handoff: boolean;
   /** 汇总周期；窗口按 UTC 纪元对齐，1 小时即整点 */
   periodMs: number;
   /** 另外按外部上游处理的根因组件键（例如按主题聚合的逻辑组件 component:provider） */
@@ -373,9 +375,9 @@ export class ExternalRoots {
       external.set(i.incident.incident_id, await this.isExternal(i));
     }
     const ext = inputs.filter((i) => external.get(i.incident.incident_id));
-    if (!ext.length) {
+    if (!ext.length || this.s.handoff) {
       for (const i of inputs) {
-        out.set(i.incident.incident_id, { external: false, impact: [] });
+        out.set(i.incident.incident_id, { external: external.get(i.incident.incident_id) ?? false, impact: [] });
       }
       return out;
     }

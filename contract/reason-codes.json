@@ -137,6 +137,16 @@
       }
     },
     {
+      "code": "withheld_external_handoff",
+      "stage": "notify",
+      "level": "info",
+      "groups": ["notify_withheld"],
+      "text": {
+        "zh-CN": "不推送：根因是外部上游，交给其他系统通知",
+        "en": "not pushed: external upstream root, notified by another system"
+      }
+    },
+    {
       "code": "withheld_external_digest",
       "stage": "notify",
       "level": "info",

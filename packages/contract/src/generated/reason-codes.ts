@@ -15,6 +15,7 @@ export interface ReasonCodesByStage {
     | 'invalid_card'
     | 'invalid_param'
     | 'withheld_planned_retirement'
+    | 'withheld_external_handoff'
     | 'withheld_external_digest'
     | 'withheld_suppressed'
     | 'withheld_severity';
@@ -128,7 +129,11 @@ export interface ReasonCodesByGroup {
     | 'invalid_card'
     | 'invalid_param';
   notify_withheld:
-    'withheld_planned_retirement' | 'withheld_external_digest' | 'withheld_suppressed' | 'withheld_severity';
+    | 'withheld_planned_retirement'
+    | 'withheld_external_handoff'
+    | 'withheld_external_digest'
+    | 'withheld_suppressed'
+    | 'withheld_severity';
   stage_a: 'stage_a_failed' | 'stage_a_missing';
   evidence_samples: 'samples_deadline' | 'samples_timeout' | 'samples_source_error' | 'samples_capability_missing';
   research_failure:
@@ -336,6 +341,16 @@ export const REASON_CODES: readonly ReasonCodeEntry[] = [
     text: {
       'zh-CN': '不推送：全部告警由计划内的退役解释',
       en: 'not pushed: every alert is explained by a planned retirement',
+    },
+  },
+  {
+    code: 'withheld_external_handoff',
+    stage: 'notify',
+    level: 'info',
+    groups: ['notify_withheld'],
+    text: {
+      'zh-CN': '不推送：根因是外部上游，交给其他系统通知',
+      en: 'not pushed: external upstream root, notified by another system',
     },
   },
   {

@@ -232,6 +232,11 @@ beforeEach(async () => {
   fs.reset('POST', send).reset('POST', edit);
   fs.on('POST', send, [fixture('telegram', 'send-message.ok')]);
   fs.on('POST', edit, [fixture('telegram', 'edit-message-text.ok')]);
+  build(false);
+});
+
+/** 外部上游的分类、消息来源与投递引擎；handoff 为 true 时外部上游交给其他系统通知（ADR 0210） */
+function build(handoff: boolean): void {
   now = min(50).getTime();
   metrics = new ServerMetrics('server', false);
   const store = new NotifyStore(db.server);
@@ -247,6 +252,7 @@ beforeEach(async () => {
     pgImpactAlerts(db.server),
     {
       enabled: true,
+      handoff,
       periodMs: 3_600_000,
       components: ['component:provider'],
       alertLabels: { theme: ['provider'] },
@@ -302,11 +308,12 @@ beforeEach(async () => {
       prefix: '[影子]',
       consoleUrl: 'https://srenautix.example.test',
       digestRetentionMs: 6 * 3_600_000,
-      externalDigest: { periodMs: 3_600_000, graceMs: GRACE_MS },
+      // 交给其他系统通知时不发周期汇总（ADR 0210），与 NotifyService 的装配相同
+      externalDigest: handoff ? null : { periodMs: 3_600_000, graceMs: GRACE_MS },
       now: () => now,
     },
   );
-});
+}
 
 const sent = () => fs.calls('POST', send).map((r) => r.body as Record<string, unknown>);
 
@@ -631,5 +638,34 @@ describe('外部上游的周期汇总', () => {
     expect(d[0]!.digest).toBeUndefined();
     expect(off.externalWindow).toBeUndefined();
     expect(await off.externalState(d[0]!.incidentId)).toBeNull();
+  });
+
+  it('交给其他系统通知时（ADR 0210）：有业务影响也不推送、不发周期汇总、不开 issue，每个事件记一次 withheld_external_handoff', async () => {
+    build(true);
+    const { kimi, lcodex } = await seedHour();
+    // 与上一个用例相同的 L0 业务告警：digest 模式下会即时推送柚子与主题升级，handoff 模式下不推送
+    await insertAlert({
+      alertname: 'CCHPErrorBudgetBurnFast',
+      labels: { layer: 'L0', component: 'edge-envoy' },
+      severity: 'critical',
+      startsAt: min(52),
+      endsAt: null,
+      component: 'component:edge-envoy',
+    });
+    await round(min(53));
+    await round(new Date(min(60).getTime() + 30_000));
+    await round(min(90));
+    expect(sent()).toHaveLength(0);
+    const w = await db.server.query('SELECT 1 FROM server.notify_external_windows');
+    expect(w.rows).toHaveLength(0);
+    expect(await source.externalState(kimi)).toBe('firing');
+    expect(await source.externalState(lcodex)).toBe('ended');
+    const withheld = await db.server.query<{ code: string; n: number }>(
+      // incident_reasons 不随 beforeEach 清空，只看本用例的事件
+      `SELECT code, count(*)::int AS n FROM server.incident_reasons
+        WHERE stage = 'notify' AND code LIKE 'withheld_%' AND incident_id IN (SELECT incident_id FROM server.incidents)
+        GROUP BY code`,
+    );
+    expect(withheld.rows).toEqual([{ code: 'withheld_external_handoff', n: 4 }]);
   });
 });

@@ -97,7 +97,7 @@
 | [0144](0144-point-in-time-topology-queries.md) | 时间点拓扑查询按索引取、子图逐跳取、并发合并与缓存；拓扑历史按保留期压缩 | 已采纳 | [0146](0146-goal-driven-optimization.md) [0150](0150-external-upstream-impact-relevance.md) [0182](0182-urgency-tiered-incidents.md) [0205](0205-map-core-links-visual-encoding-replay.md) [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
 | [0145](0145-telegram-entity-size-budget.md) | Telegram 消息按实体总大小分配链接 | 已采纳 | [0148](0148-business-signals-in-incident-messages.md) |
 | [0146](0146-goal-driven-optimization.md) | 目标驱动的主动优化：目标、领域体检与趋势触发，业务 issue 与 ops PR | 已采纳 | [0153](0153-evidence-baseline-and-minimum-evidence.md) [0162](0162-disposition-act-on-declared-components.md) [0171](0171-coverage-gaps-become-issues.md) [0181](0181-hot-pluggable-skills.md) [0182](0182-urgency-tiered-incidents.md) [0193](0193-business-domains-and-services.md) |
-| [0147](0147-external-upstream-digest.md) | 外部上游的事件按周期汇总，不逐条推送、不开 issue | 已采纳 | [0150](0150-external-upstream-impact-relevance.md) [0155](0155-remediation-change-dedupe-and-alert-facts.md) [0159](0159-incident-timing-onset-and-first-message-latency.md) [0182](0182-urgency-tiered-incidents.md) |
+| [0147](0147-external-upstream-digest.md) | 外部上游的事件按周期汇总，不逐条推送、不开 issue | 已采纳 | [0150](0150-external-upstream-impact-relevance.md) [0155](0155-remediation-change-dedupe-and-alert-facts.md) [0159](0159-incident-timing-onset-and-first-message-latency.md) [0182](0182-urgency-tiered-incidents.md) [0210](0210-chat-judgment-line-and-external-handoff.md) |
 | [0148](0148-business-signals-in-incident-messages.md) | 事件消息在现状之后列出业务关键信号 | 已采纳 | — |
 | [0149](0149-long-running-incident-card-windows.md) | 长期事件的卡片窗口以评估时刻为终点 | 已采纳 | — |
 | [0150](0150-external-upstream-impact-relevance.md) | 外部上游事件的业务影响按相关性判定 | 已采纳 | [0163](0163-inhibited-alerts-and-business-impact-disposition.md) [0166](0166-business-impact-alert-matchers.md) [0182](0182-urgency-tiered-incidents.md) |
@@ -120,10 +120,10 @@
 | [0169](0169-change-link-grades.md) | 变更与事件关联的确定性分级 | 已采纳 | [0178](0178-deterministic-conclusion-rules.md) [0206](0206-map-replay-change-track.md) |
 | [0170](0170-remediation-pr-admission.md) | 自愈 PR 的准入条件 | 已采纳 | [0175](0175-eval-candidates-and-benign-silence.md) [0182](0182-urgency-tiered-incidents.md) |
 | [0171](0171-coverage-gaps-become-issues.md) | 覆盖缺口改为 issue | 已采纳 | [0181](0181-hot-pluggable-skills.md) [0193](0193-business-domains-and-services.md) |
-| [0172](0172-reason-code-registry-and-timeline.md) | 终态原因码登记表与事件时间线 | 已采纳 | [0173](0173-stage-a-retry-and-final-edit.md) [0174](0174-feedback-reason-codes-and-closure-tracking.md) [0176](0176-schema-only-migrations-and-leader-data-corrections.md) [0181](0181-hot-pluggable-skills.md) [0182](0182-urgency-tiered-incidents.md) [0186](0186-incident-export.md) |
+| [0172](0172-reason-code-registry-and-timeline.md) | 终态原因码登记表与事件时间线 | 已采纳 | [0173](0173-stage-a-retry-and-final-edit.md) [0174](0174-feedback-reason-codes-and-closure-tracking.md) [0176](0176-schema-only-migrations-and-leader-data-corrections.md) [0181](0181-hot-pluggable-skills.md) [0182](0182-urgency-tiered-incidents.md) [0186](0186-incident-export.md) [0210](0210-chat-judgment-line-and-external-handoff.md) |
 | [0173](0173-stage-a-retry-and-final-edit.md) | 阶段 A 补跑、没有阶段 A 时的消息与群消息的最后一次编辑 | 已采纳 | [0176](0176-schema-only-migrations-and-leader-data-corrections.md) [0182](0182-urgency-tiered-incidents.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
 | [0174](0174-feedback-reason-codes-and-closure-tracking.md) | 反馈原因码与关闭的跟踪 | 已采纳 | [0175](0175-eval-candidates-and-benign-silence.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0192](0192-controlled-incident-qa.md) |
-| [0175](0175-eval-candidates-and-benign-silence.md) | 评测候选与健康场景的度量 | 已采纳 | [0180](0180-eval-mechanism-grounding-safety-and-environment.md) [0192](0192-controlled-incident-qa.md) |
+| [0175](0175-eval-candidates-and-benign-silence.md) | 评测候选与健康场景的度量 | 已采纳 | [0180](0180-eval-mechanism-grounding-safety-and-environment.md) [0192](0192-controlled-incident-qa.md) [0210](0210-chat-judgment-line-and-external-handoff.md) |
 | [0176](0176-schema-only-migrations-and-leader-data-corrections.md) | 迁移只改 schema，语义修正在取得主实例之后执行 | 已采纳 | [0183](0183-alert-categories.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0193](0193-business-domains-and-services.md) [0209](0209-periodic-research-recovery-retry.md) |
 | [0177](0177-error-samples-evidence.md) | 错误样例证据卡：按依赖与错误类别聚合错误日志 | 已采纳 | — |
 | [0178](0178-deterministic-conclusion-rules.md) | 领域包的确定性结论规则：模型不可用时的根因候选与机制，研判可用时作为假设进入账本 | 已采纳 | [0179](0179-relation-causality-controls.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
@@ -151,9 +151,10 @@
 | [0201](0201-anthropic-messages-routes.md) | Anthropic Messages API 路由 | 已采纳 | — |
 | [0202](0202-probe-before-failure-domain-prebreak.md) | 故障域提前熔断前先发一次探测调用 | 已采纳 | — |
 | [0203](0203-pdb-protects-and-map-placement.md) | PodDisruptionBudget 的保护边与事件在地图上的落点 | 已采纳 | [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
-| [0204](0204-chat-first-screen-and-output-truncated.md) | 聊天消息的首屏只有五行；模型输出被截断单独记为失败原因 | 已采纳 | — |
+| [0204](0204-chat-first-screen-and-output-truncated.md) | 聊天消息的首屏只有五行；模型输出被截断单独记为失败原因 | 部分取代（见 [0210](0210-chat-judgment-line-and-external-handoff.md)） | [0210](0210-chat-judgment-line-and-external-handoff.md) |
 | [0205](0205-map-core-links-visual-encoding-replay.md) | 地图的核心链路、视觉编码与时间回放 | 已采纳 | [0206](0206-map-replay-change-track.md) [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
 | [0206](0206-map-replay-change-track.md) | 地图回放的变更轨道 | 已采纳 | — |
 | [0207](0207-route-account-balance.md) | 读取模型路由的账户余额，按余额与消耗速度预警 | 已采纳 | — |
 | [0208](0208-incident-subgraph-declared-deps-and-tiers.md) | 事件根因子图：逻辑组件展开、声明依赖、宿主机底座与边分档 | 已采纳 | — |
 | [0209](0209-periodic-research-recovery-retry.md) | 模型与额度耗尽事件按冷却间隔定期补研判 | 已采纳 | — |
+| [0210](0210-chat-judgment-line-and-external-handoff.md) | 结论块加判断行，影响行写命中条件；外部上游可以交给其他系统通知 | 已采纳 | — |

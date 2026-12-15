@@ -168,6 +168,7 @@ describe('NotifyService', () => {
         digest: {
           external_roots: {
             enabled: true,
+            mode: 'digest',
             period: '1h',
             grace: '30s',
             components: [],
