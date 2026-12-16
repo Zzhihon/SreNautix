@@ -62,8 +62,23 @@ jobs:
             echo "spoke=$(has cmd/srenautix-spoke)"
             echo "console_e2e=$(has web/console/playwright.config.ts)"
           } >>"$GITHUB_OUTPUT"
+      # 记下这次运行检查的源码树（PR 上是与 main 合并后的树）。release 找到同一棵树、同仓库分支上成功的 ci 运行时
+      # 不再等 main 上的 ci（ADR 0212）；树的哈希覆盖全部文件，包括本工作流
+      - name: 记下源码树
+        id: tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/tree"
+          echo "$GITHUB_SHA" >"$RUNNER_TEMP/tree/commit"
+          echo "tree=$tree" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/tree/commit
+          retention-days: 14
 
-  ts:
+  # ts 与 go 是分支保护要求的检查：它们只汇总并行任务的结果（ADR 0212），任务本身拆开并行运行
+  ts-checks:
     needs: detect
     if: needs.detect.outputs.ts == 'true'
     runs-on: ubuntu-24.04
@@ -72,18 +87,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # pnpm 版本取自 package.json 的 packageManager
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: pnpm
-      # integration-sdk 把 PromQL 与 MetricsQL 解析器编译成 wasm，Go 版本取根目录 go.mod 的 toolchain
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: needs.detect.outputs.go == 'true'
-        with:
-          go-version-file: go.mod
-          cache: false
       # pnpm 9 只从根目录 package.json 读取 onlyBuiltDependencies，写在 pnpm-workspace.yaml 里不生效
       - name: 确认依赖安装脚本有白名单
         run: |
@@ -92,30 +95,61 @@ jobs:
             echo "::error file=pnpm-workspace.yaml::onlyBuiltDependencies 写在 package.json 的 pnpm 字段里，pnpm 9 不读本文件的这一项"
             exit 1
           fi
-      - name: 安装依赖（冻结锁文件）
-        run: pnpm install --frozen-lockfile
-      - name: 安装测试用的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL
-        run: .github/scripts/install-test-binaries.sh "$RUNNER_TEMP/testbin"
-      # apps/srenautix 的拓扑测试用真实的 kube-apiserver 与 etcd，测试代码在 .envtest/k8s 中查找
-      - name: 下载 envtest（kube-apiserver、etcd）
-        if: needs.detect.outputs.go == 'true'
-        run: make envtest-assets
-      # packs-sdk 与 integration-sdk 按 backends.json（固定版本与 sha256）下载测试后端到 .scratch/backends
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: hashFiles('packages/integration-sdk/backends.json') != ''
+      - uses: ./.github/actions/ts-env
         with:
-          path: .scratch/backends
-          key: test-backends-${{ runner.os }}-${{ hashFiles('packages/integration-sdk/backends.json') }}
+          go: ${{ needs.detect.outputs.go }}
       - name: lint
         run: pnpm lint
       - name: 契约生成结果与仓库一致
         run: pnpm contract:check
       - name: typecheck
         run: pnpm typecheck
-      - name: test
-        run: pnpm test
 
-  go:
+  # apps/srenautix 的测试按文件分两片，其余包一片；三片合起来等于 pnpm test
+  ts-test:
+    needs: detect
+    if: needs.detect.outputs.ts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: srenautix-1
+            run: pnpm --filter ./apps/srenautix run test --shard=1/2
+          - shard: srenautix-2
+            run: pnpm --filter ./apps/srenautix run test --shard=2/2
+          - shard: packages
+            run: pnpm -r --filter '!./apps/srenautix' --if-present run test
+    name: ts-test (${{ matrix.shard }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ts-env
+        with:
+          go: ${{ needs.detect.outputs.go }}
+          test-deps: 'true'
+      - name: test
+        env:
+          RUN: ${{ matrix.run }}
+        run: eval "$RUN"
+
+  ts:
+    needs: [detect, ts-checks, ts-test]
+    if: always() && needs.detect.outputs.ts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: ts-checks 与 ts-test 都通过
+        env:
+          CHECKS: ${{ needs.ts-checks.result }}
+          TEST: ${{ needs.ts-test.result }}
+        run: |
+          echo "ts-checks=${CHECKS} ts-test=${TEST}"
+          [[ "$CHECKS" == success && "$TEST" == success ]]
+
+  go-checks:
     needs: detect
     if: needs.detect.outputs.go == 'true'
     runs-on: ubuntu-24.04
@@ -135,12 +169,8 @@ jobs:
             echo "$unformatted" >&2
             exit 1
           fi
-      # 安装后通过 GITHUB_ENV 导出 SRENAUTIX_TEST_BIN、SRENAUTIX_MINIO_BIN、SRENAUTIX_PG_BIN 给后续步骤
-      - name: 安装测试用的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL
-        run: .github/scripts/install-test-binaries.sh "$RUNNER_TEMP/testbin"
-      # go-test 依次执行 go vet、生成结果检查与 envtest 测试（见 Makefile）
-      - name: go vet 与 envtest 测试
-        run: make go-test
+      - name: go vet 与网关生成结果检查
+        run: make go-vet gateway-generate-check
       - name: 生成结果与仓库一致
         run: |
           if grep -qE '^generate-check:' Makefile; then
@@ -148,6 +178,38 @@ jobs:
           else
             echo "Makefile 中还没有 generate-check 目标"
           fi
+
+  go-test:
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # 安装后通过 GITHUB_ENV 导出 SRENAUTIX_TEST_BIN、SRENAUTIX_MINIO_BIN、SRENAUTIX_PG_BIN 给后续步骤
+      - name: 安装测试用的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL
+        run: .github/scripts/install-test-binaries.sh "$RUNNER_TEMP/testbin"
+      - name: envtest 测试
+        run: make go-unit
+
+  go:
+    needs: [detect, go-checks, go-test]
+    if: always() && needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: go-checks 与 go-test 都通过
+        env:
+          CHECKS: ${{ needs.go-checks.result }}
+          TEST: ${{ needs.go-test.result }}
+        run: |
+          echo "go-checks=${CHECKS} go-test=${TEST}"
+          [[ "$CHECKS" == success && "$TEST" == success ]]
 
   vuln:
     needs: detect
@@ -377,7 +439,7 @@ jobs:
         run: ./actionlint -shellcheck ./shellcheck
       - name: 所有 action 都按提交 SHA 固定
         run: |
-          if grep -rnE '^\s*-?\s*uses:\s*[^.][^@]*@' .github/workflows | grep -vE '@[0-9a-f]{40}( |$)'; then
+          if grep -rnE '^\s*-?\s*uses:\s*[^.][^@]*@' .github/workflows .github/actions | grep -vE '@[0-9a-f]{40}( |$)'; then
             echo "上面的 action 没有按 40 位提交 SHA 固定" >&2
             exit 1
           fi

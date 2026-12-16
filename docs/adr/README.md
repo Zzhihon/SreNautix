@@ -30,7 +30,7 @@
 | [0043](0043-stage-a-degraded-lane.md) | 状态库不可用时的阶段 A 降级通道 | 已采纳 | — |
 | [0044](0044-approval-issuance.md) | server 签发审批断言的规则 | 已采纳 | [0094](0094-compliance-passkey-approval-issuance.md) |
 | [0060](0060-helm-chart-and-profiles.md) | 一个 Helm chart 与三种安装配置 | 已采纳 | — |
-| [0061](0061-supply-chain.md) | 镜像、chart 与离线包的供应链 | 已采纳 | — |
+| [0061](0061-supply-chain.md) | 镜像、chart 与离线包的供应链 | 部分取代（见 [0212](0212-release-fast-path.md)） | [0212](0212-release-fast-path.md) |
 | [0062](0062-chart-validation-vs-runtime-degradation.md) | chart 的渲染期校验与运行时降级的分工 | 已采纳 | — |
 | [0070](0070-ui-package-and-data-port.md) | `@srenautix/ui`：共享组件与注入的数据端口 | 已采纳 | — |
 | [0071](0071-console-routing-and-live-data.md) | 控制台的路由、页面状态与实时数据 | 已采纳 | — |
@@ -158,4 +158,5 @@
 | [0208](0208-incident-subgraph-declared-deps-and-tiers.md) | 事件根因子图：逻辑组件展开、声明依赖、宿主机底座与边分档 | 已采纳 | — |
 | [0209](0209-periodic-research-recovery-retry.md) | 模型与额度耗尽事件按冷却间隔定期补研判 | 已采纳 | — |
 | [0210](0210-chat-judgment-line-and-external-handoff.md) | 结论块加判断行，影响行写命中条件；外部上游可以交给其他系统通知 | 部分取代（见 [0211](0211-chat-brief-root-symptom-impact.md)） | [0211](0211-chat-brief-root-symptom-impact.md) |
-| [0211](0211-chat-brief-root-symptom-impact.md) | 结论块按需写根因、现象、影响、下一步；处置建议写在状态行 | 已采纳 | — |
+| [0211](0211-chat-brief-root-symptom-impact.md) | 结论块按需写根因、现象、影响、下一步；处置建议写在状态行 | 已采纳 | [0212](0212-release-fast-path.md) |
+| [0212](0212-release-fast-path.md) | 发布按推送触发、认同一棵源码树的 ci；镜像在原生 runner 上分架构构建 | 已采纳 | — |

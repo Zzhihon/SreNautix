@@ -4,12 +4,12 @@
 
 | 触发 | 中心镜像与分支镜像 | chart |
 |---|---|---|
-| 每 30 分钟，main 的最新提交（该提交的 chart 已发布、或该提交的 ci 未成功完成时跳过）；手动 `gh workflow run release.yml --ref main` | `sha-<7 位提交>` | `<Chart.version>-main.<提交时间 UTC，年月日时分秒>.g<7 位提交>` |
+| main 上的每次推送（该提交的 chart 已发布、或源码树没有成功的 ci 时跳过）；手动 `gh workflow run release.yml --ref main` | `sha-<7 位提交>` | `<Chart.version>-main.<提交时间 UTC，年月日时分秒>.g<7 位提交>` |
 | tag `vX.Y.Z` | `sha-<7 位提交>`、`X.Y.Z`、`X.Y` | `X.Y.Z`，并附带离线包 |
 
-main 不按推送触发发布：推送频率高于一次发布的耗时，同一并发组只保留一个排队中的运行，排队的运行会不断被更新的推送替换。定时发布取运行时 main 的最新提交，同一提交的 chart 版本号固定，已发布的提交不会重复构建。
+main 的每次推送触发一次发布（ADR 0212）。同一并发组只保留一个排队中的运行，连续推送时排队的运行被更新的推送替换，只发布最新的提交；同一提交的 chart 版本号固定，已发布的提交不会重复构建。
 
-**发布门禁**：任何触发方式都要求同一提交的 ci（push 触发的那一轮）已经成功完成。定时运行遇到 ci 失败、被取消或仍在运行时跳过，仍在运行的由下一次定时运行接着检查；跳过时整次运行仍显示成功（只有 `detect` 运行），原因写在运行摘要与注解中，镜像与 chart 没有发布。手动触发与 tag 遇到这种情况时运行失败。紧急修复必须越过门禁时手动触发并设置 `force`（`gh workflow run release.yml --ref main -f force=true`），运行中留下警告。kind-e2e 不在门禁中，发布前另外确认它已通过。
+**发布门禁**（ADR 0212）：任何触发方式都要求同一棵源码树有成功完成的 ci。ci 的 `detect` 任务把检查的源码树记成制品 `ci-tree-<树哈希>`（PR 上是与 main 合并后的树）；release 先找同一棵树上本仓库分支的成功运行，合并前 PR 已经与 main 同步时合并提交的树与之相同，直接发布，不再等 main 上的 ci。找不到时等待本提交在 main 上的 ci，最多 40 分钟。main 推送遇到 ci 失败、取消或超时时跳过：整次运行仍显示成功（只有 `detect` 运行），原因写在运行摘要与注解中，镜像与 chart 没有发布。手动触发与 tag 遇到这种情况时运行失败。紧急修复必须越过门禁时手动触发并设置 `force`（`gh workflow run release.yml --ref main -f force=true`），运行中留下警告。kind-e2e 不在门禁中，发布前另外确认它已通过。
 
 - 镜像：`ghcr.io/zzhihon/srenautix`、`ghcr.io/zzhihon/srenautix-spoke`，linux/amd64 与 linux/arm64。
 - chart：`oci://ghcr.io/zzhihon/charts/srenautix`；打包时 `appVersion` 写成本次镜像的标签，chart 默认就拉取同一次构建的镜像。
@@ -19,9 +19,9 @@ main 不按推送触发发布：推送频率高于一次发布的耗时，同一
 
 | 工作流 | 触发 | 内容 |
 |---|---|---|
-| `ci.yml` | PR、main | TS 的 lint、契约生成检查、类型检查、测试（真实的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL）；Go 的 gofmt、vet、生成结果检查、envtest 测试；govulncheck 与 osv-scanner；chart 的 lint、kubeconform、helm-unittest；actionlint、shellcheck、action 固定检查；两个镜像的构建检查 |
-| `release.yml` | 每 30 分钟（main）、`v*` tag、手动 | 调用 `image.yml` 构建两个镜像，打包并推送 chart，tag 上构建离线包并附加到 Release |
-| `image.yml` | 被 `release.yml` 调用 | 多架构构建与推送、cosign 无密钥签名、syft 生成 SPDX 与 CycloneDX SBOM 并以 cosign 证明附加、GitHub 构建溯源证明 |
+| `ci.yml` | PR、main | TS 的 lint、契约生成检查、类型检查（`ts-checks`）与测试（`ts-test` 分三片并行：`apps/srenautix` 按文件两片、其余包一片；真实的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL）；Go 的 gofmt、vet、生成结果检查（`go-checks`）与 envtest 测试（`go-test`）；分支保护要求的 `ts`、`go` 只汇总这些并行任务的结果；govulncheck 与 osv-scanner；chart 的 lint、kubeconform、helm-unittest；actionlint、shellcheck、action 固定检查；两个镜像的构建检查 |
+| `release.yml` | main 推送、`v*` tag、手动 | 调用 `image.yml` 构建两个镜像，打包并推送 chart，tag 上构建离线包并附加到 Release |
+| `image.yml` | 被 `release.yml` 调用 | amd64 与 arm64 分别在原生 runner（`ubuntu-24.04`、`ubuntu-24.04-arm`）上构建并按 digest 推送，再合成多架构 index 并打标签；cosign 无密钥签名、syft 生成 SPDX 与 CycloneDX SBOM 并以 cosign 证明附加、GitHub 构建溯源证明 |
 
 签名与两种 SBOM 证明由 `.github/scripts/cosign-sign-attest.sh` 完成：签名与每种证明分别检查，已经存在的跳过（构建可复现，同一提交得到同一个 digest，Rekor 拒绝重复记录）；获取 GitHub Actions OIDC token 偶尔返回错误页，每次 cosign 调用最多重试 4 次。
 | `kind-e2e.yml` | 手动、每晚、`deploy/kind` 变更 | 每个级联故障场景在自己的 Kind 集群中安装完整环境、注入故障并检查预期告警与 SreNautix 的三个环节；环境拉起与不变量 12 单独运行一次 |

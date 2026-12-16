@@ -1,5 +1,7 @@
 # 0061 镜像、chart 与离线包的供应链
 
+状态：部分取代（见 0212）。第 3 条中 Node 镜像在 QEMU 中构建 arm64 的做法由 ADR 0212 取代（两个架构各在原生 runner 上构建），其余条目仍有效。
+
 ## 背景
 
 DESIGN §16.5 要求：镜像与 chart 都用 cosign 签名，SBOM 同时提供 SPDX 与 CycloneDX，支持 ARM64，离线包可用 `cosign verify --offline` 校验；GitHub Actions 按 SHA、基础镜像按 digest、pnpm 冻结锁文件与 `onlyBuiltDependencies`；govulncheck 与 osv-scanner 作为门禁。合规配置另外要求可复现构建与 policy-controller 的 `ClusterImagePolicy`。
