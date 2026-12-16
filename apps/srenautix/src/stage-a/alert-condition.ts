@@ -31,6 +31,14 @@ export function isGenericAlertConditionCard(cardId: string): boolean {
   return cardId.startsWith(GENERIC_ALERT_CONDITION_PREFIX);
 }
 
+/**
+ * 只复述告警本身的告警条件卡：内置的通用卡（builtin/alert-condition/…）与领域包声明的条件卡（卡片 id 以 /condition 结尾，
+ * 例如 kps-conditions）。消息的结论块不把它们当作现象或影响（ADR 0211）
+ */
+export function isAlertConditionCard(cardId: string): boolean {
+  return isGenericAlertConditionCard(cardId) || cardId.endsWith('/condition');
+}
+
 /** 符合 EvidenceResult.card_id 契约正则（^[a-z0-9_][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_-]*$）的卡片 id */
 export function genericAlertConditionCardId(entryIdOrAlertname: string): string {
   const slug = entryIdOrAlertname

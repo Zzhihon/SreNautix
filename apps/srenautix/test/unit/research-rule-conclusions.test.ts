@@ -318,11 +318,11 @@ describe('模型不可用：两条常规路由都因故障域熔断，兜底路�
       const body = flat(message);
       expect(body).toContain('规则判定：可能（likely） · ');
       expect(body).toContain(truth);
-      // 结论行先写规则判定的根因，再写没有模型研判的原因（ADR 0204）
+      // 结论块的根因行写规则判定的机制，没有模型研判的原因在关键问题段，处置建议在状态行（ADR 0211）
       expect(message.banner).toBeNull();
-      expect(message.brief?.[0]?.text).toMatch(
-        /^结论：可能 · 规则判定 · 根因 .+ · 没有模型研判 · 当日模型预算达到研判上限 · 处置：.+$/,
-      );
+      expect(message.brief?.[0]?.text).toMatch(/^根因：【规则】\S/);
+      expect(body).toContain('研判：没有模型研判 · 当日模型预算达到研判上限');
+      expect(message.advice).toMatch(/^建议/);
 
       const fallback = ruleFallback(rc.stageA, 'zh-CN')!;
       expect(fallback).toMatchObject({ level: 'likely', root: PG, top: [PG] });

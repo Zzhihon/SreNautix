@@ -344,11 +344,12 @@ const telegramOf = (input: ComposeInput, storm: { startedAt: Date } | null = nul
 
 /** Telegram 消息的首屏：第一个折叠引用块之前的各行 */
 const firstScreen = (html: string) => html.split('<blockquote expandable>')[0]!.trim().split('\n');
-/** 首屏各行去掉标签后的前缀：第三行起依次是结论、判断、影响、下一步（ADR 0204、0210） */
-const headKeys = (lines: string[]) => lines.slice(2).map((l) => l.replace(/<[^>]+>/g, '').split('：')[0]);
+/** 首屏各行去掉标签后的前缀：第三行起按需是根因、现象、影响、下一步（ADR 0204、0211） */
+const headKeys = (lines: string[]) => lines.slice(2).map((l) => l.replace(/<[^>]+>/g, '').split('：')[0]!);
+const HEAD_ORDER = ['根因', '现象', '影响', '下一步'];
 
-describe('Telegram 首屏（ADR 0204、0210）', () => {
-  it('报告黄金文件的首屏不超过 6 行：标题、状态、结论、判断、影响、下一步', () => {
+describe('Telegram 首屏（ADR 0204、0211）', () => {
+  it('报告黄金文件的首屏不超过 6 行：标题、状态，再按需是根因、现象、影响、下一步', () => {
     const dir = resolve(import.meta.dirname, '../fixtures/report');
     const files = readdirSync(dir).filter((f) => f.endsWith('.telegram.html'));
     expect(files.length).toBeGreaterThanOrEqual(3);
@@ -356,7 +357,12 @@ describe('Telegram 首屏（ADR 0204、0210）', () => {
       const lines = firstScreen(readFileSync(join(dir, f), 'utf8'));
       expect(lines.length, f).toBeLessThanOrEqual(6);
       expect(lines[1], f).toMatch(/^(未恢复|已恢复|已合并) · /);
-      expect(headKeys(lines), f).toEqual(['结论', '判断', '影响', '下一步'].slice(0, lines.length - 2));
+      const keys = headKeys(lines);
+      expect(
+        keys.every((k) => HEAD_ORDER.includes(k)),
+        f,
+      ).toBe(true);
+      expect(keys, f).toEqual([...keys].sort((a, b) => HEAD_ORDER.indexOf(a) - HEAD_ORDER.indexOf(b)));
     }
   });
 
@@ -367,7 +373,7 @@ describe('Telegram 首屏（ADR 0204、0210）', () => {
     }
   });
 
-  it('研判失败、事件风暴与恢复同时出现时首屏仍不超过 6 行，研判失败的原因写在结论行，判断行写阶段 A 的异常卡', () => {
+  it('研判失败、事件风暴与恢复同时出现时首屏仍不超过 6 行，不写根因行与研判状态，现象行写阶段 A 的异常卡', () => {
     const failed = {
       ...releaseRolloutInput('end'),
       research: {
@@ -386,8 +392,10 @@ describe('Telegram 首屏（ADR 0204、0210）', () => {
     expect(lines[1]).toMatch(
       /^已恢复 · 2026-10-20 15:50 UTC → 18:49 UTC（2 小时 59 分） · 属于 15:40 UTC 开始的事件风暴/,
     );
-    expect(lines[2]).toContain('结论：<b>模型研判失败</b> · 模型输出达到输出上限被截断');
-    expect(lines[3]).toMatch(/^判断：阶段 A 异常：/);
+    expect(lines[2]).toMatch(/^现象：acme-prod 健康与同步状态：/);
+    expect(lines.some((l) => l.startsWith('根因：') || l.includes('模型研判失败'))).toBe(false);
+    // 研判失败的原因在折叠块的关键问题段
+    expect(payload.text).toContain('研判：<b>模型研判失败</b> · 模型输出达到输出上限被截断');
   });
 });
 
@@ -396,13 +404,14 @@ describe('事件报告：2026-10-20 发布事故（黄金用例）', () => {
     const { payload } = telegramOf(releaseRolloutInput());
     const { text, entities } = parsed(payload);
     await expect(payload.text).toMatchFileSnapshot('../fixtures/report/release-rollout-2026-10-20.telegram.html');
-    // 标题与状态行之下是结论、判断、影响、下一步四行（ADR 0204、0210），之后的折叠块里主线顺序：现状 → 关键问题 →
+    // 标题与状态行（带处置建议）之下是根因、现象、影响、下一步四行（ADR 0204、0211），之后的折叠块里主线顺序：现状 → 关键问题 →
     // 拓扑联系 → 解决方案 → 证据链
     checkText(text, {
       starts_with: '[影子] [严重] StatefulSet:acme-prod/gateway：worker 没有可用副本\n未恢复 · 首次触发',
       order: [
-        '结论：可能 · 根因 StatefulSet:acme-prod/gateway · 处置：升级',
-        '判断：【模型】根因最可能是 gateway 的 canary 变更',
+        '· 建议升级',
+        '根因：【模型·可能】根因最可能是 gateway 的 canary 变更导致 Pod 被 OOMKilled 并长期不就绪，进而触发 PDB 阻塞与滚动停滞\n',
+        '现象：gateway 就绪：5 个 Pod 在窗口内未就绪',
         '影响：worker 5xx 来自哪一层：边缘 5xx 峰值 4%，网关自身 5xx 未超标，重试耗尽 1%',
         '下一步：【模型】暂停',
         '现状',
@@ -430,9 +439,9 @@ describe('事件报告：2026-10-20 发布事故（黄金用例）', () => {
     );
     expect(urls.some((u) => u.startsWith('https://vm.example.test/vmui/#/?g0.expr='))).toBe(true);
     expect(urls.some((u) => u.startsWith('https://argocd.example.test/applications/argocd/acme-prod'))).toBe(true);
-    // 模型写的文字都是斜体并带【模型】
+    // 模型写的文字都是斜体并带【模型】，根因行带档位：【模型·可能】（ADR 0211）
     for (const e of entities.filter((x) => x.type === 'italic')) {
-      expect(text.slice(e.offset, e.offset + e.length).startsWith('【模型】')).toBe(true);
+      expect(text.slice(e.offset, e.offset + e.length)).toMatch(/^【模型(·[^】]+)?】/);
     }
   });
 

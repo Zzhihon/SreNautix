@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { hostname } from 'node:os';
 import type { ChangeEvent } from '@srenautix/contract';
-import { setExternalLabels, type ResolvedRcaParams } from '@srenautix/core';
+import { matchTypeByName, setExternalLabels, type ResolvedRcaParams } from '@srenautix/core';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { parse as parseYaml } from 'yaml';
@@ -507,15 +507,22 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
     {
       alertTitle: (a, language) => {
         const title = alertCatalog.lookup(a.labels)?.entry.title;
-        return title
-          ? ((language === 'zh' ? (title['zh-CN'] ?? title.en) : (title.en ?? title['zh-CN'])) ?? null)
-          : null;
+        return title ? localized(title, language) : null;
       },
       serviceTitle: (id, language) => {
         const s = packs.set.services.service(id);
-        const pick = (v: { 'zh-CN'?: string; en?: string }) =>
-          (language === 'zh' ? (v['zh-CN'] ?? v.en) : (v.en ?? v['zh-CN'])) ?? id;
+        const pick = (v: { 'zh-CN'?: string; en?: string }) => localized(v, language) ?? id;
         return s ? { domain: pick(s.business_domain_title), service: pick(s.title) } : null;
+      },
+      // 结论块的“若持续，波及”（ADR 0211）：消息合成是同步的，组件类型按 kind、命名空间与名称匹配，不查拓扑节点上的记录
+      objectService: (o, language) => {
+        const services = packs.set.services;
+        const id = services.ofObject({
+          ...o,
+          componentType: matchTypeByName(o.kind, o.namespace, o.name, packs.componentTypes())?.id ?? null,
+        });
+        const s = id ? services.service(id) : undefined;
+        return s ? { title: localized(s.title, language) ?? s.id, tier: s.tier } : null;
       },
       actionVerify: (actionId) => {
         const v = catalog.get(actionId)?.verify;
@@ -1443,4 +1450,9 @@ async function issueFailures(pool: pg.Pool): Promise<Array<{ channel: string; er
       WHERE at > now() - interval '1 hour' ORDER BY at DESC LIMIT 1`,
   );
   return r.rows.map((x) => ({ channel: 'github-issues', error: x.last_error }));
+}
+
+/** 领域包的本地化文字取消息的语言，缺失时取另一种；都没有时为 null */
+function localized(v: { 'zh-CN'?: string; en?: string }, language: 'zh' | 'en'): string | null {
+  return (language === 'zh' ? (v['zh-CN'] ?? v.en) : (v.en ?? v['zh-CN'])) ?? null;
 }

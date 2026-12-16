@@ -143,8 +143,9 @@ export function renderIncident(
       bold(`[${t.severity(l, m.severity)}] ${clip(oneLine(headline), 200)}`),
     ],
   });
-  // 首屏（ADR 0204）：标题、状态行、结论块的结论 / 影响 / 下一步；其余内容都在一个折叠引用块里
-  const state: NotifyRun[] = [plain(stateText(l, d))];
+  // 首屏（ADR 0204、0211）：标题、状态行（含处置建议）、结论块的根因 / 现象 / 影响 / 下一步（没有的行不出现）；
+  // 其余内容都在一个折叠引用块里
+  const state: NotifyRun[] = [plain(stateText(l, d, m.advice))];
   if (storm) {
     state.push(plain(` · ${t.misc(l, 'storm', { at: hm(storm.startedAt, tz) })}`));
   }

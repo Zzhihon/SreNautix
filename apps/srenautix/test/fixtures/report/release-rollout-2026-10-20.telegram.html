@@ -1,7 +1,7 @@
 [影子] <b>[严重] StatefulSet:acme-prod/gateway：worker 没有可用副本</b>
-未恢复 · 首次触发 2026-10-20 15:50 UTC
-结论：<b>可能</b> · 根因 <code>StatefulSet:acme-prod/gateway</code> · 处置：<b>升级</b>
-判断：<i>【模型】根因最可能是 gateway 的 canary 变更导致 Pod 被 OOMKilled 并长期不就绪，进而触发 PDB 阻塞与滚动停滞；第一步应先解除 gateway 的 PDB 阻塞并暂停问题 rollout，让副本恢复。</i>
+未恢复 · 首次触发 2026-10-20 15:50 UTC · 建议升级
+根因：<i>【模型·可能】根因最可能是 gateway 的 canary 变更导致 Pod 被 OOMKilled 并长期不就绪，进而触发 PDB 阻塞与滚动停滞</i>
+现象：gateway 就绪：5 个 Pod 在窗口内未就绪；gateway StatefulSet 发布：窗口结束时仍有 3 个副本未就绪
 影响：worker 5xx 来自哪一层：边缘 5xx 峰值 4%，网关自身 5xx 未超标，重试耗尽 1%；gateway-4 内存占 limit 与 OOM：working set 峰值 98%；control CPU 限流：限流比例峰值 80%
 下一步：<i>【模型】暂停 acme-prod 中 control、worker、gateway 所在 Application 的 rollout</i>
 
@@ -60,7 +60,7 @@ runbook：<code>argocd/argocd.md</code>、<code>workload/workload.md</code>
 
 <b>证据链</b>
 <b>h3 StatefulSet:acme-prod/gateway</b> · 支持 · 支持证据 34、相反卡 5、检查 1 项
-  - + card:135 <b>重启与终止原因</b> · StatefulSet:acme-prod/gateway：窗口内重启 1 次 · 15:20:30–16:00:30 · 异常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-135">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=sum%20by%20(namespace%2C%20pod%2C%20container)%20(increase(kube_pod_container_status_restarts_total%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D~%22gateway-%5B0-9%5D%2B%22%7D%5B40m%5D))&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A00%3A30.000Z">查询</a>
+  - + <code>card:135</code> <b>重启与终止原因</b> · <code>StatefulSet:acme-prod/gateway</code>：窗口内重启 1 次 · <code>15:20:30–16:00:30</code> · 异常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-135">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=sum%20by%20(namespace%2C%20pod%2C%20container)%20(increase(kube_pod_container_status_restarts_total%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D~%22gateway-%5B0-9%5D%2B%22%7D%5B40m%5D))&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A00%3A30.000Z">查询</a>
   - + card:38 <b>内存占 limit 与 OOM</b> · StatefulSet:acme-prod/gateway：working set 峰值 97%，值 96.5%，阈值 90.0% · 自 15:55 · 异常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-38">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=max%20by%20(namespace%2C%20pod%2C%20container)%20(container_memory_working_set_bytes%7Bcluster%3D~%22acme%7C%22%2Ccontainer!%3D%22%22%2Ccontainer!%3D%22POD%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D~%22gateway-%5B0-9%5D%2B%22%7D%20%2F%20on%20(namespace%2C%20pod%2C%20container)%20kube_pod_container_resource_limits%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D~%22gateway-%5B0-9%5D%2B%22%2Cresource%3D%22memory%22%7D)&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A12%3A30.000Z">查询</a>
   - + card:74 <b>内存占 limit 与 OOM</b> · Pod:acme-prod/gateway-4：working set 峰值 98%，值 97.7%，阈值 90.0% · 自 15:55 · 异常 <a href="https://srenautix.example.test/incidents/e88a2a7c-0000-4000-8000-e88a2a7ca284?tab=evidence#card-74">控制台</a> <a href="https://vm.example.test/vmui/#/?g0.expr=max%20by%20(namespace%2C%20pod%2C%20container)%20(container_memory_working_set_bytes%7Bcluster%3D~%22acme%7C%22%2Ccontainer!%3D%22%22%2Ccontainer!%3D%22POD%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D%22gateway-4%22%7D%20%2F%20on%20(namespace%2C%20pod%2C%20container)%20kube_pod_container_resource_limits%7Bcluster%3D~%22acme%7C%22%2Cnamespace%3D%22acme-prod%22%2Cpod%3D%22gateway-4%22%2Cresource%3D%22memory%22%7D)&amp;g0.range_input=40m&amp;g0.end_input=2026-10-20T16%3A25%3A30.000Z">查询</a>
   - 其余 27 张见控制台

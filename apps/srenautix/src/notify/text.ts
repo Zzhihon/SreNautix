@@ -194,19 +194,20 @@ export function span(l: Language, from: Date, to: Date): string {
 }
 
 /**
- * 消息头部的状态行（ADR 0204）：恢复后写起止时刻与时长，未恢复写首次触发时刻。
- * 只取事件自身的时刻，不依赖渲染时的当前时间，同一状态重复渲染得到同一行
+ * 消息头部的状态行（ADR 0204）：恢复后写起止时刻与时长，未恢复写首次触发时刻，再接消息的处置建议（ADR 0211，
+ * 例如“建议暂不处理”；恢复或合并后不写）。只取事件自身的时刻，不依赖渲染时的当前时间，同一状态重复渲染得到同一行
  */
 export function stateText(
   l: Language,
   d: Pick<DesiredIncidentMessage, 'state' | 'firstFiringAt' | 'endedAt' | 'timeZone'>,
+  advice?: string | null,
 ): string {
   const tz = d.timeZone ?? 'UTC';
   const when =
     d.state === 'resolved' && d.endedAt
       ? `${ymdhm(d.firstFiringAt, tz)} → ${hm(d.endedAt, tz)}（${span(l, d.firstFiringAt, d.endedAt)}）`
       : `${t.misc(l, 'first_firing')} ${ymdhm(d.firstFiringAt, tz)}`;
-  return `${t.state(l, d.state)} · ${when}`;
+  return `${t.state(l, d.state)} · ${when}${advice && d.state === 'firing' ? ` · ${advice}` : ''}`;
 }
 
 /** 单个字段限制在 max 个字符（code point）以内，超出时以“…”结尾。 */
