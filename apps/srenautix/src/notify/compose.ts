@@ -1,5 +1,6 @@
 import type {
   Alert,
+  BusinessTier,
   ChangeEvent,
   ChangeGrade,
   ChangeLink,
@@ -29,7 +30,8 @@ import {
   type ChangeBasis,
 } from '@srenautix/core';
 import { formatValue, OTHER_CLASS, type Unit } from '@srenautix/packs-sdk';
-import { headlineMembers } from '../incident/headline.js';
+import { alertStatement, headlineMembers } from '../incident/headline.js';
+import { isAlertConditionCard } from '../stage-a/alert-condition.js';
 import { tzLabel, wallClock } from './text.js';
 import { parseStoredKey } from '../topology/keys.js';
 import type { Subgraph } from '../research/types.js';
@@ -124,6 +126,14 @@ export interface ComposeInput {
   service?: { domain: string; service: string } | null;
   /** 事件的处理人（ADR 0195）：有时现状段写处理人，没有时未恢复的事件带“我来处理”按钮 */
   claim?: { principal_id: string } | null;
+  /**
+   * 对象所属的业务服务（ADR 0193 的服务目录）与服务的层级；没有归属时为 null。结论块的影响行用它从研判子图推导
+   * “若持续，波及”的业务对象（ADR 0211）；不提供时不写
+   */
+  objectService?: (o: { kind: string; namespace: string | null; name: string }) => {
+    title: string;
+    tier: BusinessTier;
+  } | null;
 }
 
 const T = {
@@ -255,19 +265,22 @@ const T = {
     candidates: (n: number, s: number, m: number | null) =>
       `${n} 个候选，第一名得分 ${s.toFixed(2)}，与第二名分差 ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: '处置：',
-    briefJudgment: '判断：',
+    briefRoot: '根因：',
+    briefSymptom: '现象：',
     briefImpact: '影响：',
     briefNext: '下一步：',
+    researchLine: '研判：',
+    summary: '摘要：',
+    advice: { act: '建议处理', escalate: '建议升级', ignore: '建议暂不处理' } as Record<string, string>,
     head: {
-      stageA: '阶段 A 异常：',
-      afterChange: (change: string, at: string, grade: string) => `；之前有${change}（${at}，${grade}）`,
+      modelLevel: (level: string) => `【模型·${level}】`,
+      rule: '【规则】',
+      noImpact: '当前未影响业务',
+      ifPersists: (objects: string) => `；若持续，波及 ${objects}`,
+      othersNormal: (n: number) => `其余 ${n} 项检查正常`,
       pending: '模型研判中',
       failed: '模型研判失败',
       none: '没有模型研判',
-      rule: '规则判定',
-      root: '根因 ',
-      candidate: '候选根因 ',
-      lastResort: (route: string) => `兜底路由 ${route}`,
       threshold: (v: string) => `（阈值 ${v}）`,
       item: '；',
       proposal: (n: number) => `提议 ${n}：`,
@@ -508,19 +521,25 @@ const T = {
     candidates: (n: number, s: number, m: number | null) =>
       `${n} candidates, top score ${s.toFixed(2)}, margin to the second ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: 'Disposition: ',
-    briefJudgment: 'Judgement: ',
+    briefRoot: 'Root cause: ',
+    briefSymptom: 'Symptom: ',
     briefImpact: 'Impact: ',
     briefNext: 'Next: ',
+    researchLine: 'Research: ',
+    summary: 'summary: ',
+    advice: { act: 'action advised', escalate: 'escalation advised', ignore: 'no action needed for now' } as Record<
+      string,
+      string
+    >,
     head: {
-      stageA: 'stage A abnormal: ',
-      afterChange: (change: string, at: string, grade: string) => `; preceded by ${change} (${at}, ${grade})`,
+      modelLevel: (level: string) => `[model · ${level}] `,
+      rule: '[rule] ',
+      noImpact: 'no business impact yet',
+      ifPersists: (objects: string) => `; if it persists, affects ${objects}`,
+      othersNormal: (n: number) => `the other ${n} checks are normal`,
       pending: 'model research in progress',
       failed: 'model research failed',
       none: 'no model research',
-      rule: 'rule judgement',
-      root: 'root cause ',
-      candidate: 'root candidate ',
-      lastResort: (route: string) => `last-resort route ${route}`,
       threshold: (v: string) => ` (threshold ${v})`,
       item: '; ',
       proposal: (n: number) => `proposal ${n}: `,
@@ -1126,12 +1145,36 @@ function clipText(s: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('');
 }
 
+/** 第一句（到第一个句号、问号或感叹号为止），不带句末标点 */
+function firstSentence(s: string): string {
+  const first = s.trim().split(/(?<=[。！？!?])|(?<=\.)\s/u)[0] ?? s;
+  return first.replace(/[。！？!?.]+$/u, '').trim();
+}
+
+/** 标题里一个症状短语（取自告警注解时）最多的字数 */
+const HEADLINE_SYMPTOM_MAX = 60;
+
+/**
+ * 现象行的兜底（ADR 0211）：头条告警注解里标题没有用到的那句的第一句。标题用了告警目录的标题时取摘要（没有时取描述），
+ * 标题用了摘要时取描述；没有可写的或与摘要相同时为 null
+ */
+function alertLead(a: Alert, catalogTitle: string | null): string | null {
+  const summary = a.annotations.summary || null;
+  const description = a.annotations.description || null;
+  const said = catalogTitle ? (summary ?? description) : summary ? description : null;
+  if (!said) {
+    return null;
+  }
+  const lead = firstSentence(said);
+  return lead && (catalogTitle || lead !== firstSentence(summary ?? '')) ? clipText(lead, HEAD_SAY_MAX) : null;
+}
+
 /**
  * 结论块的影响行：影响面上异常的卡在前，其次是异常的业务关键信号（已按类别与严重程度排序），每种检查一项。
  * 每项写“对象 卡片标题：命中条件的说明”（ADR 0210）：说明写的是这张卡为什么异常，例如“2 个容器被 OOM 终止”；
  * 卡片的主值不一定是命中的那个条件（内存卡的主值是占 limit 的比例，命中的是 OOM），只写主值与阈值会把没超阈值的
- * 数字当成影响。没有说明时写“对象 卡片标题 数值（阈值 x）”，主值或阈值也没有的卡不列。告警条件卡（card_id 以
- * /condition 结尾，只复述告警本身）留在折叠的详情里
+ * 数字当成影响。没有说明时写“对象 卡片标题 数值（阈值 x）”，主值或阈值也没有的卡不列。告警条件卡（只复述告警本身，
+ * 见 isAlertConditionCard）留在折叠的详情里
  */
 function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): { runs: NotifyRun[]; titles: Set<string> } {
   const t = x.t;
@@ -1143,7 +1186,7 @@ function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): { runs: NotifyRun
     }
     // 同一检查在多个对象上异常时（例如 gateway 与它的各个 Pod）只写最先排到的一项
     const title = cardTitle(r, x.lang);
-    if (seen.has(title) || r.card_id.endsWith('/condition')) {
+    if (seen.has(title) || isAlertConditionCard(r.card_id)) {
       continue;
     }
     const said = abnormalSay(r);
@@ -1163,25 +1206,27 @@ function impactRuns(x: Ctx, cards: readonly EvidenceResult[]): { runs: NotifyRun
   return { runs: joinRuns(parts, t.head.item), titles: seen };
 }
 
-/** 阶段 A 判断最多引用的异常卡数 */
-const JUDGMENT_CARDS = 2;
+/** 现象行最多引用的异常卡数 */
+const SYMPTOM_CARDS = 2;
 
 /**
- * 没有模型摘要与规则判定时结论块的判断行（ADR 0210），全部取自阶段 A 的确定性数据：根因候选上异常的卡在前、
- * 其次按异常起点从早到晚，最多两张，每张写“对象 卡片标题：命中条件的说明”；事件之前有强关联的变更时接着写变更与时刻。
- * 影响行已经列出的检查（按卡片标题，同一检查在 Pod 与它的控制器上各有一张卡）不再重复。没有可写的内容时为空
+ * 结论块的现象行（ADR 0211），全部取自阶段 A 的确定性数据：根因候选上异常的卡在前、其次按异常起点从早到晚，最多两张，
+ * 每张写“对象 卡片标题：命中条件的说明”；影响行已经列出的检查（按卡片标题）不再重复，告警条件卡不列。
+ * 没有这样的卡时写头条告警的描述（fallback）。阶段 A 里异常的只有告警条件卡时，接着写“其余 N 项检查正常”，
+ * 读者由此知道除了告警本身没有别的异常。都没有内容时为空
  */
-function stageAJudgment(
+function symptomRuns(
   x: Ctx,
   cards: readonly EvidenceResult[],
   root: string | null,
   shownTitles: ReadonlySet<string>,
+  fallback: string | null,
 ): NotifyRun[] {
   const t = x.t;
   const onset = (r: EvidenceResult) => (r.anomaly_started_at ? ms(r.anomaly_started_at) : Number.POSITIVE_INFINITY);
   const refNo = (r: EvidenceResult) => Number(r.ref.split(':')[1] ?? 0);
-  const picked = cards
-    .filter((r) => r.verdict === 'abnormal' && !r.card_id.endsWith('/condition'))
+  const abnormal = cards.filter((r) => r.verdict === 'abnormal' && !isAlertConditionCard(r.card_id));
+  const picked = abnormal
     .map((r) => ({ r, said: abnormalSay(r) }))
     .filter((c): c is { r: EvidenceResult; said: string } => c.said !== null)
     .sort(
@@ -1194,25 +1239,86 @@ function stageAJudgment(
   const parts: NotifyRun[][] = [];
   for (const { r, said } of picked) {
     const title = cardTitle(r, x.lang);
-    if (parts.length >= JUDGMENT_CARDS || seen.has(title)) {
+    if (parts.length >= SYMPTOM_CARDS || seen.has(title)) {
       continue;
     }
     seen.add(title);
     const obj = signalObject(x, r);
     parts.push([P(`${obj ? `${obj} ${title}` : title}${t.colon}${said}`)]);
   }
-  if (!parts.length) {
+  if (!parts.length && fallback) {
+    parts.push([P(fallback)]);
+  }
+  const normal = cards.filter((r) => r.verdict === 'normal' && !isAlertConditionCard(r.card_id)).length;
+  if (!abnormal.length && normal) {
+    parts.push([P(t.head.othersNormal(normal))]);
+  }
+  return joinRuns(parts, t.head.item);
+}
+
+/** 若持续会波及的业务对象最多列出的个数 */
+const BLAST_ITEMS = 3;
+/** 依附关系：边的起点依赖终点（Pod 运行在 Node 上、Pod 挂载 PVC、声明的依赖等），终点出问题时起点受波及 */
+const DEPENDENT_RELATIONS = new Set(['runs_on', 'mounts', 'depends_on', 'calls', 'connects_to', 'routes_to']);
+/** 波及对象只列业务服务：领域包服务目录里核心与支撑层级的服务，集群底座与运维自身的对象不列 */
+const BUSINESS_TIERS = new Set<BusinessTier>(['core', 'supporting']);
+
+/**
+ * 影响行的“若持续，波及”（ADR 0211）：研判子图里依附在根对象上的对象（指向根对象的依附边的起点），按领域包服务目录
+ * 归到核心或支撑层级业务服务的才列出，写“对象名（服务）”，核心在前、同层按名称排序，最多 3 个。没有子图、根对象或
+ * 服务目录时为空
+ */
+function blastRadius(
+  sub: Subgraph | null,
+  root: string | null,
+  objectService: ComposeInput['objectService'],
+): string[] {
+  if (!sub || !root || !objectService) {
     return [];
   }
-  const runs: NotifyRun[] = [P(t.head.stageA), ...joinRuns(parts, t.head.item)];
-  const first = ms(x.inc.first_firing_at);
-  const strong = x.inc.changes
-    .filter((c) => linkOf(x.inc, c)?.grade === 'high' && ms(c.time) <= first)
-    .sort((a, b) => ms(b.time) - ms(a.time))[0];
-  if (strong) {
-    runs.push(P(t.head.afterChange(changeTitle(t, strong, x.inc), clock(strong.time, x.day), t.changeGrade.high)));
+  const byKey = new Map(sub.nodes.map((n) => [n.component, n]));
+  const found = new Map<string, { name: string; service: string; tier: BusinessTier }>();
+  for (const e of sub.edges) {
+    if (e.to !== root || e.from === root || !DEPENDENT_RELATIONS.has(e.relation) || found.has(e.from)) {
+      continue;
+    }
+    const n = byKey.get(e.from);
+    let o: { kind: string; namespace: string | null; name: string };
+    try {
+      o = n ?? parseStoredKey(e.from);
+    } catch {
+      continue;
+    }
+    const s = objectService({ kind: o.kind, namespace: o.namespace, name: o.name });
+    if (s && BUSINESS_TIERS.has(s.tier)) {
+      found.set(e.from, { name: o.name, service: s.title, tier: s.tier });
+    }
   }
-  return runs;
+  return [...found.values()]
+    .sort((a, b) => Number(b.tier === 'core') - Number(a.tier === 'core') || a.name.localeCompare(b.name))
+    .slice(0, BLAST_ITEMS)
+    .map((o) => `${o.name}（${o.service}）`);
+}
+
+/** 根因行里模型结论摘要的最多字数 */
+const ROOT_SUMMARY_MAX = 120;
+
+/**
+ * 模型结论摘要的第一个分句（到第一个句号或分号为止，摘要常在分号之后写“第一步……”，下一步行另有来源），去掉证据与
+ * 假设编号（card:19、alert:2、h2 与只装编号的括号）：编号只在完整报告里能对上，聊天首屏里是噪音。完整摘要在关键问题段
+ */
+function summaryLead(summary: string): string {
+  const cleaned = firstSentence(summary.split(/[；;]/u)[0] ?? summary)
+    .replace(
+      /[（(]\s*(?:(?:card|alert|change|check):\d+|h\d+)(?:\s*[、,，]\s*(?:(?:card|alert|change|check):\d+|h\d+))*\s*[）)]/gu,
+      '',
+    )
+    .replace(/\b(?:card|alert|change|check):\d+\b/gu, '')
+    .replace(/\bh\d+\s*/gu, '')
+    .replace(/\s{2,}/gu, ' ')
+    .replace(/\s+([，。；、,.;])/gu, '$1')
+    .trim();
+  return clipText(cleaned, ROOT_SUMMARY_MAX);
 }
 
 // ---- 研判 ----
@@ -1734,8 +1840,11 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
     banner = banner ? `${impact}${i.language === 'zh' ? '；' : '; '}${banner}` : impact;
   }
 
-  // ---- 症状短语：头条告警组（ADR 0190）；目录标题优先 ----
-  const titleOf = (a: Alert) => i.alertTitle?.(a) ?? a.alertname;
+  // ---- 症状短语：头条告警组（ADR 0190）；目录标题优先，没有时取告警注解的第一句（ADR 0211），再没有时为告警名 ----
+  const titleOf = (a: Alert) => {
+    const said = alertStatement(a);
+    return i.alertTitle?.(a) ?? (said ? clipText(firstSentence(said), HEADLINE_SYMPTOM_MAX) : a.alertname);
+  };
   const firing = members.filter((m) => m.status === 'firing');
   // 合并后的事件没有仍在其中的成员，症状短语取合并前的全部成员，标题不会只剩根因
   const pool = headlineMembers(members.length ? members : inc.members);
@@ -1747,6 +1856,12 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
       }),
     ),
   ].slice(0, 3);
+  // 头条告警：头条告警组里最早开始的一条，现象行的兜底取它的注解
+  const headlineAlert =
+    [...pool]
+      .sort((a, b) => ms(a.starts_at) - ms(b.starts_at))
+      .map((m) => alertsById.get(m.alert_id))
+      .find((a): a is Alert => !!a) ?? null;
   const headline: NotifyRun[] = [
     ...(i.service ? [P(`[${i.service.domain}/${i.service.service}] `)] : []),
     P(`${rootShort}${t.colon}${symptoms.join(t.list)}`),
@@ -1986,7 +2101,11 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
       );
     }
   } else {
-    // 没有模型结论时先写规则判定（ADR 0178），再写阶段 A 的根因候选
+    // 没有模型结论时先写研判的状态（研判中、失败或没有研判，结论块不再写它，ADR 0211），再写规则判定（ADR 0178），
+    // 再写阶段 A 的根因候选
+    if (researchStatus) {
+      keyIssue.push(text([P(t.researchLine), ...researchStatus]));
+    }
     keyIssue.push(...ruleBlocks(x, rules));
     const top = inc.candidates[0];
     const ambiguity = inc.root.ambiguous ? `${t.sep}${t.ambiguous(inc.root.margin)}` : '';
@@ -2020,6 +2139,10 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
       keyIssue.push(text([I(`${t.model}${t.mechanism}${chosen.mechanism}`)], { model: true }));
       keyIssue.push(...sampleLines(t, i.language, chosen.mechanism_refs ?? [], cards, (c) => why('stage_a', c)));
       keyIssue.push(...controlLines(t, cards));
+    }
+    // 完整的结论摘要：结论块的根因行只写第一句（ADR 0211）
+    if (out.summary) {
+      keyIssue.push(text([I(`${t.model}${t.summary}${out.summary}`)], { model: true, scope: 'full' }));
     }
     if (i.researchRootMismatch && out.conclusion.root_component && inc.root.component) {
       const mismatch = t.rootMismatch(
@@ -2117,43 +2240,45 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
   // ---- 业务关键信号：现状之后、关键问题之前；没有异常或接近阈值的信号时整段不出现 ----
   const signals = signalsBlocks(x, [...cards.values()]);
 
-  // ---- 结论块（ADR 0204）：标题之下的结论、影响、下一步各一行，聊天渠道的首屏只有它们；没有的行不出现 ----
-  const shownDisposition = disposition !== null && disposition !== 'undetermined' ? disposition : null;
-  const dispositionRuns: NotifyRun[] = shownDisposition
-    ? [P(` · ${t.dispositionLine}`), B(t.disposition[shownDisposition] ?? shownDisposition)]
-    : [];
-  const conclusionRuns: NotifyRun[] = [P(t.conclusion)];
-  if (out && chosen) {
-    conclusionRuns.push(
-      B(t.level[out.conclusion.level] ?? out.conclusion.level),
-      P(` · ${t.head.root}`),
-      C(shortName(chosen.root_component, names)),
-    );
-    if (out.last_resort_route) {
-      conclusionRuns.push(P(` · ${t.head.lastResort(out.last_resort_route.route_id)}`));
-    }
+  // ---- 结论块（ADR 0204、0211）：标题之下按需写根因、现象、影响、下一步各一行，聊天渠道的首屏只有它们 ----
+  // 根因行只在结论站得住时出现：模型结论为证据一致或可能，或有规则判定；待确认、无法判定、研判中或失败时不写，
+  // 研判的状态与档位在关键问题段
+  let rootRuns: NotifyRun[] | null = null;
+  if (out && chosen && (out.conclusion.level === 'evidence_consistent' || out.conclusion.level === 'likely')) {
+    const sentence = out.summary ? summaryLead(out.summary) : '';
+    rootRuns = [
+      ...(sentence
+        ? [I(`${t.head.modelLevel(t.level[out.conclusion.level] ?? out.conclusion.level)}${sentence}`)]
+        : [
+            I(t.head.modelLevel(t.level[out.conclusion.level] ?? out.conclusion.level)),
+            C(shortName(chosen.root_component, names)),
+          ]),
+    ];
   } else if (rules[0]) {
-    conclusionRuns.push(
-      B(t.level['likely'] ?? 'likely'),
-      P(` · ${t.head.rule} · ${t.head.root}`),
-      C(shortName(rules[0].root_component, names)),
-      ...(researchStatus ? [P(' · '), ...researchStatus] : []),
-    );
-  } else {
-    conclusionRuns.push(
-      ...(out ? [B(t.level[out.conclusion.level] ?? out.conclusion.level)] : (researchStatus ?? [B(t.head.none)])),
-    );
-    if (inc.root.component) {
-      conclusionRuns.push(P(` · ${t.head.candidate}`), C(shortName(inc.root.component, names)));
-    }
+    const mechanism =
+      rules[0].mechanism[i.language === 'zh' ? 'zh-CN' : 'en'] ?? rules[0].mechanism['zh-CN'] ?? rules[0].mechanism.en;
+    rootRuns = [
+      P(t.head.rule),
+      ...(mechanism ? [P(clipText(mechanism, HEAD_SAY_MAX))] : [C(shortName(rules[0].root_component, names))]),
+    ];
   }
-  conclusionRuns.push(...dispositionRuns);
   const { runs: headImpact, titles: impactTitles } = impactRuns(x, [
     ...impactCards,
     ...businessSignals([...cards.values()])
       .filter((s) => !s.near)
       .map((s) => s.card),
   ]);
+  // 现象行：异常的检查；没有时为头条告警的描述（标题已经用了它的摘要），描述也没有时为摘要
+  const lead = headlineAlert ? alertLead(headlineAlert, i.alertTitle?.(headlineAlert) ?? null) : null;
+  const symptom = report ? symptomRuns(x, stageCards, root, impactTitles, lead) : lead ? [P(lead)] : [];
+  // 影响行：当前的影响；阶段 A 没有发现影响时写“当前未影响业务”，再写若持续会波及的业务对象（观测失明时不下这个判断）
+  let impactLine: NotifyRun[] | null = null;
+  if (headImpact.length) {
+    impactLine = headImpact;
+  } else if (report && !report.observability_blind && !i.upstreamImpact?.length) {
+    const blast = blastRadius(i.subgraph ?? null, root, i.objectService);
+    impactLine = [P(t.head.noImpact), ...(blast.length ? [P(t.head.ifPersists(blast.join(t.list)))] : [])];
+  }
   const firstRecommendation = out?.recommendations[0];
   const nextByModel = !nums[0] && firstRecommendation?.generated_by === 'model';
   let nextRuns: NotifyRun[] | null = null;
@@ -2168,29 +2293,14 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
   } else if (i.stageA?.runbooks.length) {
     nextRuns = [P(t.head.runbook), ...codeList(i.stageA.runbooks.slice(0, 2), t.list)];
   }
-  // 判断行（ADR 0210）：结论行只有档位与根因，这一行写出判断本身。模型的结论摘要优先；没有时为规则判定的机制，
-  // 再没有时（模型研判中、失败或没有研判）为阶段 A 的异常卡与强关联的变更
-  const ruleMechanism =
-    !out && rules[0]
-      ? (rules[0].mechanism[i.language === 'zh' ? 'zh-CN' : 'en'] ??
-        rules[0].mechanism['zh-CN'] ??
-        rules[0].mechanism.en ??
-        '')
-      : '';
-  const judgment: NotifyBlock | null = out?.summary
-    ? text([P(t.briefJudgment), I(`${t.model}${out.summary}`)], { model: true })
-    : ruleMechanism
-      ? text([P(t.briefJudgment), P(ruleMechanism)])
-      : (() => {
-          const runs = stageAJudgment(x, stageCards, root, impactTitles);
-          return runs.length ? text([P(t.briefJudgment), ...runs]) : null;
-        })();
   const brief: NotifyBlock[] = [
-    text(conclusionRuns),
-    ...(judgment ? [judgment] : []),
-    ...(headImpact.length ? [text([P(t.briefImpact), ...headImpact])] : []),
+    ...(rootRuns ? [text([P(t.briefRoot), ...rootRuns], { model: !!out })] : []),
+    ...(symptom.length ? [text([P(t.briefSymptom), ...symptom])] : []),
+    ...(impactLine ? [text([P(t.briefImpact), ...impactLine])] : []),
     ...(nextRuns ? [text([P(t.briefNext), ...nextRuns], { model: nextByModel })] : []),
   ];
+  // 状态行末尾的处置建议：无法判定或还没有阶段 A 报告时不写
+  const advice = disposition !== null && stageA ? (t.advice[disposition] ?? null) : null;
 
   const sections: NotifySection[] = [
     { kind: 'situation', title: t.sec.situation, priority: 0, blocks: situation },
@@ -2298,6 +2408,7 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
       sections,
       buttons,
       banner,
+      advice,
     },
     targets,
   };

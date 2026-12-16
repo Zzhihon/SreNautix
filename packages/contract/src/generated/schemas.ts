@@ -1,5 +1,5 @@
 // 本文件由 packages/contract/scripts/gen.ts 从 contract/ 生成，不要手工修改。
-export const CONTRACT_VERSION = '2.70.0';
+export const CONTRACT_VERSION = '2.71.0';
 
 export const SCHEMAS: Record<string, Record<string, unknown>> = {
   'https://srenautix.io/contract/gateway/v1/action-catalog.schema.json': {
@@ -1768,14 +1768,19 @@ export const SCHEMAS: Record<string, Record<string, unknown>> = {
           },
           brief: {
             type: 'array',
-            maxItems: 3,
+            maxItems: 4,
             description:
-              '结论块（契约 2.55.0，ADR 0194）：标题之下依次是处置、影响、下一步，各一行，取自各段已有的块；没有的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段',
+              '结论块（契约 2.55.0，ADR 0194；契约 2.71.0 起按 ADR 0211）：标题之下依次是根因（研判档位为证据一致或可能、或有规则结论时才有）、现象、影响、下一步，各一行；没有有效内容的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段',
             items: { $ref: '#/$defs/Block' },
           },
           sections: { type: 'array', items: { $ref: '#/$defs/Section' } },
           buttons: { type: 'array', items: { $ref: '#/$defs/Button' } },
           banner: { type: ['string', 'null'], description: '降级横幅，例如状态库降级、模型研判中、模型输出无效' },
+          advice: {
+            type: ['string', 'null'],
+            description:
+              '处置建议（契约 2.71.0，ADR 0211），例如“建议暂不处理”；渠道写在状态行末尾。处置无法判定时为 null，之前版本的消息没有这个字段',
+          },
         },
       },
       Section: {

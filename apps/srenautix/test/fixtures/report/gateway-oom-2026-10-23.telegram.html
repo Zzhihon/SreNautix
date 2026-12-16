@@ -1,7 +1,6 @@
 [影子] <b>[严重] StatefulSet:cchp-prod/gateway：CCHPMetricsTargetDown、KubeStatefulSetReplicasNotReady</b>
-未恢复 · 首次触发 2026-10-23 15:48 UTC
-结论：<b>没有模型研判</b> · 候选根因 <code>StatefulSet:cchp-prod/gateway</code> · 处置：<b>升级</b>
-判断：阶段 A 异常：gateway 就绪：1 个 Pod 在窗口内未就绪；gateway 重启与终止原因：1 个容器处于 CrashLoopBackOff
+未恢复 · 首次触发 2026-10-23 15:48 UTC · 建议升级
+现象：gateway 就绪：1 个 Pod 在窗口内未就绪；gateway 重启与终止原因：1 个容器处于 CrashLoopBackOff
 影响：gateway 内存占 limit 与 OOM：2 个容器被 OOM 终止；gateway StatefulSet 发布：窗口结束时仍有 1 个副本未就绪
 下一步：按 runbook <code>workload/workload.md</code>
 

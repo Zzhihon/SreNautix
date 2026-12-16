@@ -1,4 +1,12 @@
-import type { Alert, Feedback, Incident, NotifyMessage, Proposal, StageAReport } from '@srenautix/contract';
+import type {
+  Alert,
+  BusinessTier,
+  Feedback,
+  Incident,
+  NotifyMessage,
+  Proposal,
+  StageAReport,
+} from '@srenautix/contract';
 import type pg from 'pg';
 import { isBusinessImpact, type AlertMatcher } from '../alerts/business-impact.js';
 import { subgraphOf } from '../console-bff/routes-incidents.js';
@@ -85,6 +93,11 @@ export interface ReportDomain {
   links: Omit<LinkSettings, 'consoleUrl'>;
   /** 服务与它所属业务领域的名称（ADR 0193）；服务没有声明时为 null。不提供时消息标题不带业务领域 */
   serviceTitle?: (service: string, language: 'zh' | 'en') => { domain: string; service: string } | null;
+  /** 对象所属的业务服务的名称与层级（ADR 0211，影响行的“若持续，波及”）；不提供时不写 */
+  objectService?: (
+    o: { kind: string; namespace: string | null; name: string },
+    language: 'zh' | 'en',
+  ) => { title: string; tier: BusinessTier } | null;
 }
 
 /**
@@ -191,6 +204,7 @@ export class ReportSource {
         service: inc.primary_service ? (this.domain.serviceTitle?.(inc.primary_service, language) ?? null) : null,
         actionVerify: this.domain.actionVerify,
         links: this.domain.links,
+        objectService: this.domain.objectService ? (o) => this.domain.objectService!(o, language) : undefined,
       });
     }
     return out;

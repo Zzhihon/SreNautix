@@ -2250,9 +2250,9 @@ export interface NotifyMessage {
    */
   headline?: NotifyRun[];
   /**
-   * 结论块（契约 2.55.0，ADR 0194）：标题之下依次是处置、影响、下一步，各一行，取自各段已有的块；没有的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段
+   * 结论块（契约 2.55.0，ADR 0194；契约 2.71.0 起按 ADR 0211）：标题之下依次是根因（研判档位为证据一致或可能、或有规则结论时才有）、现象、影响、下一步，各一行；没有有效内容的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段
    *
-   * @maxItems 3
+   * @maxItems 4
    */
   brief?: NotifyBlock[];
   sections: NotifySection[];
@@ -2261,6 +2261,10 @@ export interface NotifyMessage {
    * 降级横幅，例如状态库降级、模型研判中、模型输出无效
    */
   banner: string | null;
+  /**
+   * 处置建议（契约 2.71.0，ADR 0211），例如“建议暂不处理”；渠道写在状态行末尾。处置无法判定时为 null，之前版本的消息没有这个字段
+   */
+  advice?: string | null;
 }
 /**
  * 富文本片段。text 是原文，渠道负责转义；code 用于数值与对象名；italic 用于模型生成的文字；href 是链接（只允许 http 与 https）

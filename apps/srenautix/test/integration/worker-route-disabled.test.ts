@@ -104,7 +104,8 @@ const conclusion = async (incidentId: string): Promise<string | null> => {
     ),
   );
   const m = (await source.desired('zh')).find((x) => x.incidentId === incidentId);
-  return m?.message.brief?.[0]?.text ?? null;
+  // 研判的状态在关键问题段的研判行（ADR 0211）
+  return m?.message.sections.flatMap((s) => s.blocks).find((b) => b.text.startsWith('研判：'))?.text ?? null;
 };
 
 describe('出站策略禁用模型路由', () => {
@@ -164,7 +165,7 @@ describe('出站策略禁用模型路由', () => {
     );
     expect(skipped.skip_reason).toBe('no_model_route');
     expect(await conclusion(skipped.incident_id)).toContain(
-      '结论：没有模型研判 · 没有可用的模型路由（全部被出站策略禁用）',
+      '研判：没有模型研判 · 没有可用的模型路由（全部被出站策略禁用）',
     );
 
     // 上报到达之前已入队的任务：worker 认领后不调用模型，记为只出阶段 A，原因写进研判记录与通知横幅
@@ -192,9 +193,9 @@ describe('出站策略禁用模型路由', () => {
       [runId],
     );
     expect(queue.rows[0]).toEqual({ state: 'done', skip_reason: 'stage_a_only' });
-    // 横幅写失败类型在原因码登记表中的说明（ADR 0172），具体的路由与原因在研判记录里
+    // 研判行写失败类型在原因码登记表中的说明（ADR 0172），具体的路由与原因在研判记录里
     expect(await conclusion(skipped.incident_id)).toContain(
-      '结论：没有模型研判 · 模型路由不可用（熔断，或全部被出站策略禁用）',
+      '研判：没有模型研判 · 模型路由不可用（熔断，或全部被出站策略禁用）',
     );
     const calls = await db.admin.query<{ n: number }>('SELECT count(*)::int AS n FROM worker.llm_calls');
     expect(calls.rows[0]?.n).toBe(0);

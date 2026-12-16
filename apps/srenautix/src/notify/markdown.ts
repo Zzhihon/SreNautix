@@ -59,7 +59,10 @@ export function issueMarkdown(m: NotifyMessage, marker: string, footer: string):
   if (m.banner) {
     out.push(`> **${escapeMarkdown(m.banner)}**`, '');
   }
-  // 结论块（ADR 0194）：标题之下、各段之前
+  // 处置建议与结论块（ADR 0194、0211）：标题之下、各段之前
+  if (m.advice) {
+    out.push(`**${escapeMarkdown(m.advice)}**`, '');
+  }
   if (m.brief?.length) {
     out.push(...m.brief.map(blockMarkdown), '');
   }
