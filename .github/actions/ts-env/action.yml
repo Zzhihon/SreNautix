@@ -1,0 +1,46 @@
+# ci 的 ts-checks 与 ts-test 各分片共用：按 packageManager 安装 pnpm 与 Node 24、按 go.mod 安装 Go（integration-sdk 编译 wasm），
+# 冻结锁文件安装依赖；test-deps 为 true 时再安装测试用的服务二进制、envtest 与测试后端缓存。
+name: ts-env
+description: 安装 TS 的工具链与依赖，可选安装测试用的服务二进制
+
+inputs:
+  go:
+    description: 仓库里有 go.mod 时为 'true'
+    required: true
+  test-deps:
+    description: 是否安装测试用的服务二进制、envtest 与测试后端缓存
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # pnpm 版本取自 package.json 的 packageManager
+    - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24
+        cache: pnpm
+    # integration-sdk 把 PromQL 与 MetricsQL 解析器编译成 wasm，Go 版本取根目录 go.mod 的 toolchain
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      if: inputs.go == 'true'
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: 安装依赖（冻结锁文件）
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: 安装测试用的 Prometheus、Alertmanager、VictoriaMetrics、MinIO、PostgreSQL
+      if: inputs.test-deps == 'true'
+      shell: bash
+      run: .github/scripts/install-test-binaries.sh "$RUNNER_TEMP/testbin"
+    # apps/srenautix 的拓扑测试用真实的 kube-apiserver 与 etcd，测试代码在 .envtest/k8s 中查找
+    - name: 下载 envtest（kube-apiserver、etcd）
+      if: inputs.test-deps == 'true' && inputs.go == 'true'
+      shell: bash
+      run: make envtest-assets
+    # packs-sdk 与 integration-sdk 按 backends.json（固定版本与 sha256）下载测试后端到 .scratch/backends
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.test-deps == 'true' && hashFiles('packages/integration-sdk/backends.json') != ''
+      with:
+        path: .scratch/backends
+        key: test-backends-${{ runner.os }}-${{ hashFiles('packages/integration-sdk/backends.json') }}

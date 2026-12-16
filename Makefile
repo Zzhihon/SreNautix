@@ -11,7 +11,7 @@ VERSION             ?= $(shell git describe --tags --always --dirty 2>/dev/null 
 # 生成结果所在的路径；gateway-generate-check 要求重新生成后这些路径没有差异
 GATEWAY_GENERATED := contract/gateway/v1/crd contract/gateway/v1/testvectors contract/testvectors deploy/helm/srenautix/crds deploy/helm/srenautix/files/admission
 
-.PHONY: go-build go-vet go-test gateway-generate gateway-generate-check envtest-assets invariants-kind
+.PHONY: go-build go-vet go-test go-unit gateway-generate gateway-generate-check envtest-assets invariants-kind
 
 go-build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/srenautix-spoke ./cmd/srenautix-spoke
@@ -43,7 +43,10 @@ gateway-generate-check: gateway-generate
 
 # 集成测试还需要真实的 Prometheus 与 MinIO：SRENAUTIX_TEST_BIN（含 prometheus）与 SRENAUTIX_MINIO_BIN，
 # Linux 上由 .github/scripts/install-test-binaries.sh 安装；缺少时相关测试直接失败。
-go-test: $(SETUP_ENVTEST) go-vet gateway-generate-check
+go-test: go-vet gateway-generate-check go-unit
+
+# 只运行 Go 测试，不做 vet 与生成检查（ci 把两者放在并行的任务里）
+go-unit: $(SETUP_ENVTEST)
 	mkdir -p $(GO_TMPDIR)
 	TMPDIR=$(GO_TMPDIR) KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(ENVTEST_DIR) -p path)" \
 		$(GO) test -count=1 -timeout 30m ./...
