@@ -128,8 +128,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ts-env
         with:
-          go: ${{ needs.detect.outputs.go }}
+          # PromQL wasm 由 Go 编译，apps/srenautix 的测试要用它。
+          go: 'true'
           test-deps: 'true'
+      # pnpm -r test 按依赖顺序先跑 integration-sdk（它的 test 会构建 wasm）；分片单独跑 apps/srenautix，要自己构建。
+      - name: 构建 PromQL wasm
+        if: startsWith(matrix.shard, 'srenautix-')
+        run: pnpm --filter @srenautix/integration-sdk run build:wasm
       - name: test
         env:
           RUN: ${{ matrix.run }}
