@@ -137,7 +137,33 @@ export class LlmError extends Error {
     super(message);
   }
 
-  /** 网络错误、超时、408 / 429 / 5xx 计入失败型熔断器；其他 4xx 是请求本身的问题 */
+  /**
+   * 服务方拒绝的是这条路由，换一个请求也不会成功：
+   * - balance：402，或正文写明余额、额度不足的 403；
+   * - model：403 正文写明密钥不能用这个模型，或模型当前没有供给。
+   * 其他 403（例如内容审核）只针对这一次请求，返回 null。
+   */
+  get routeRejection(): 'balance' | 'model' | null {
+    if (this.kind !== 'llm_http') {
+      return null;
+    }
+    if (this.httpStatus === 402) {
+      return 'balance';
+    }
+    if (this.httpStatus !== 403) {
+      return null;
+    }
+    if (/余额不足|额度不足|insufficient[ _-]+(?:balance|quota|credit)/i.test(this.message)) {
+      return 'balance';
+    }
+    return /没有可用的供给|不能使用所请求的模型|no supply is available|can['’]t use the requested model|not have access to (?:this |the )?model/i.test(
+      this.message,
+    )
+      ? 'model'
+      : null;
+  }
+
+  /** 网络错误、超时、408 / 429 / 5xx 计入滑动失败窗口。 */
   get countsAsFailure(): boolean {
     if (this.kind === 'llm_timeout' || this.kind === 'llm_network') {
       return true;

@@ -1,5 +1,6 @@
 // 模型路由的两种熔断器（DESIGN §8.1、ADR 0098），所有研判共用：
-// - 失败型：60 秒内失败 5 次打开（网络、首 token 或空闲超时、408/429/5xx）；打开后每 30 秒放行一次探测，
+// - 失败型：60 秒内失败 5 次打开（网络、首 token 或空闲超时、408/429/5xx），服务方明确拒绝这条路由（余额、模型不可用，ADR 0214）时立即打开；
+//   打开后每 30 秒放行一次探测，
 //   探测成功关闭，失败继续打开；
 // - 延迟型：只看成功调用的首 token 延迟，最近样本的 p50 超过路由首 token 超时的一半时打开，同样每 30 秒探测一次。
 //   总耗时随输出长度增长，输出多但一直在流的调用是"慢但成功"，不进入延迟样本；失败只计入失败型。
@@ -89,6 +90,12 @@ export class RouteBreaker {
     this.evaluateLatency(now);
   }
 
+  /** 服务方明确拒绝了这条路由（LlmError.routeRejection）：不需要累积五次，立即打开 */
+  reject(now: number, probe: boolean): void {
+    this.neutral(probe);
+    this.trip(now);
+  }
+
   /** 计入失败型熔断的失败（网络、首 token 或空闲超时、408/429/5xx）；不进入延迟样本 */
   failure(now: number, probe: boolean): void {
     if (probe) {
@@ -99,7 +106,7 @@ export class RouteBreaker {
     this.failures = this.failures.filter((t) => now - t < this.opts.failureWindowMs);
     this.failures.push(now);
     if (this.failures.length >= this.opts.failureThreshold) {
-      this.open('failure', now);
+      this.trip(now);
     }
   }
 
@@ -140,6 +147,16 @@ export class RouteBreaker {
     const v = this.newlyOpened;
     this.newlyOpened = false;
     return v;
+  }
+
+  /** 以失败型打开。已经打开时改记原因并重新计时，不释放其他调用占用的探测名额，也不重复计打开次数 */
+  private trip(now: number): void {
+    if (!this.openedBy) {
+      this.open('failure', now);
+      return;
+    }
+    this.openedBy = 'failure';
+    this.lastProbeAt = now;
   }
 
   private open(by: 'failure' | 'latency', now: number): void {

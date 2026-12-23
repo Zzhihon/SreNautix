@@ -95,7 +95,7 @@ mcp:                                 # 只读 MCP 服务器与工具白名单（
 | hosted_small | 60s | 30s |
 | local | 300s | 60s |
 
-延迟型熔断只看成功调用的首 token 延迟（p50 超过 `first_token` 的一半时打开），输出长但一直在流的调用不会让路由熔断；超时与网络错误只计入失败型熔断。
+延迟型熔断只看成功调用的首 token 延迟（p50 超过 `first_token` 的一半时打开），输出长但一直在流的调用不会让路由熔断；超时与网络错误只计入失败型熔断。余额不足（402）、模型无权限或没有供给（正文写明的 403）让失败型熔断立即打开，不等五次（ADR 0214）；其他 403 不影响路由。
 
 提示词估算超过路由上下文或本次可用的输入预算时按顺序裁剪（ADR 0099）：无关证据卡改为只列判定、参考案例、知识、其余卡的判定列表、旧的变更、拓扑子图、卡片表格、最后才裁结论相关的证据卡；裁掉的内容写进调用记录与研判的校验说明。研判剩余预算不够再提一轮假设时直接结论，不因超限整次失败。
 
@@ -165,11 +165,12 @@ ADR 0146 §5.3 写的是给 `daily_usage` 加 `purpose` 列，加列要改主键
 | `srenautix_llm_tokens_total{route,direction}`、`srenautix_llm_cost_total` | 按 usage 计量 |
 | `srenautix_llm_repair_total{phase,route,level,outcome}` | 修复阶梯每一级的结果 |
 | `srenautix_llm_breaker_open{route}`、`srenautix_llm_breaker_opened_total{route,reason}` | 熔断 |
+| `srenautix_llm_route_rejections_total{route,reason}` | 服务方明确拒绝路由的次数；`balance` 为余额或额度不足，`model` 为模型无权限或没有供给 |
 | `srenautix_llm_failure_domain_skips_total` | 故障域提前熔断 |
 | `srenautix_llm_estimate_calibration{route}` | token 估算校准系数 |
 | `srenautix_llm_budget_used_ratio{scope="daily"}`、`srenautix_llm_budget_stops_total{reason}` | 预算；`scope="optimization"` 为主动优化用途的当日比例，`scope="last_resort"` 为兜底路由合计的当日比例；截停原因 `last_resort` 为兜底路由的每日上限 |
 | `srenautix_egress_bytes_total`、`srenautix_egress_redaction_hits_total{kind}`、`srenautix_egress_halted` | 出站 |
-| `srenautix_llm_route_disabled{route,reason}`、`srenautix_llm_routes_available` | 启动时被出站策略禁用的路由与可用路由数 |
+| `srenautix_llm_route_disabled{route,reason}`、`srenautix_llm_routes_available` | 启动时被出站策略禁用的路由，与已加载的路由数（不代表最近调用成功） |
 | `srenautix_llm_provider_fingerprint_changes_total` | 服务方指纹变化 |
 | `srenautix_research_runs_total{outcome,stop}`、`srenautix_research_duration_seconds` | 研判 |
 | `srenautix_research_conclusions_total{level,untested_competitor,zero_checks}` | 结论 |

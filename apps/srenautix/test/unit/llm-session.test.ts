@@ -520,6 +520,32 @@ describe('兜底路由（ADR 0152）', () => {
     expect(s.lastResortUsage).toEqual([]);
   });
 
+  it('本地熔断不算故障域探测失败，不启用兜底或缓存未发出的探测', async () => {
+    const l = layer(routes());
+    const budget = { dailyTokens: 100_000, usedToday: 0 };
+    for (const rt of l.regular) {
+      rt.breaker.reject(Date.now(), false);
+    }
+    const s = spareSession(l, INCIDENT, budget);
+    await s.plan();
+    expect(s.usingLastResort).toBe(false);
+    expect(s.preOpened()).toEqual([]);
+    expect(await s.structured('conclude', base('x'), OUTPUT)).toMatchObject({ ok: false, reason: 'model_unavailable' });
+    expect([a, b, c].map((srv) => srv.received.length)).toEqual([0, 0, 0]);
+    expect(await l.opts.metrics.registry.metrics()).not.toContain('srenautix_llm_failure_domain_probes_total{');
+    for (const rt of l.regular) {
+      rt.breaker.reject(Date.now() - 30_000, false);
+    }
+    // 规划结束后才进入半开：旧会话不能用研判正文代替缺失的故障域探测。
+    expect(await s.structured('conclude', base('x'), OUTPUT)).toMatchObject({ ok: false, reason: 'model_unavailable' });
+    expect([a, b, c].map((srv) => srv.received.length)).toEqual([0, 0, 0]);
+    a.enqueue(PROBE_OK);
+    b.enqueue(PROBE_OK);
+    await spareSession(l, INCIDENT, budget).plan();
+    expect([probes(a).length, probes(b).length]).toEqual([1, 1]);
+    expect(l.regular.map((rt) => rt.breaker.state(Date.now()))).toEqual(['closed', 'closed']);
+  });
+
   it('常规路由因真实调用失败不可用时不切到兜底路由', async () => {
     await a.stop();
     await b.stop();

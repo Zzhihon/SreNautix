@@ -17,7 +17,7 @@ import { declaredProfile } from '../../src/llm/dialect.js';
 import { FingerprintTracker } from '../../src/llm/fingerprint.js';
 import { repairLocally } from '../../src/llm/repair.js';
 import { assertPortable, bindSchema, modelSchema, salvage, validatorOf } from '../../src/llm/schema.js';
-import type { LlmTurn } from '../../src/llm/types.js';
+import { LlmError, type LlmTurn } from '../../src/llm/types.js';
 import { fromChatCompletion } from '../../src/llm/wire.js';
 import { fixture } from '../support/llm-fixtures.js';
 
@@ -34,6 +34,46 @@ const turn = (text: string | null, over: Partial<LlmTurn> = {}): LlmTurn => ({
 });
 
 describe('失败型熔断', () => {
+  // 正文取自 2026-12 线上 worker 日志与 CCHP 网关的错误文案
+  it.each([
+    [402, '按量余额不足，无法支付这次请求。请充值后重试。', 'balance'],
+    [402, '套餐额度不足，无法支付这次请求。请续费或购买套餐后重试。', 'balance'],
+    [402, 'Insufficient Balance (request_id: x)', 'balance'],
+    [402, "Your balance isn't enough to cover this request. Top up and try again.", 'balance'],
+    [403, '用户额度不足', 'balance'],
+    [403, '模型「kimi-k2.5」当前没有可用的供给。请稍后重试，或换用其他模型。', 'model'],
+    [403, '这个密钥不能使用所请求的模型。请换用其他模型，或联系密钥的所有者调整模型名单。', 'model'],
+    [403, 'Project `p` does not have access to model `m`', 'model'],
+    [403, 'content_filter', null],
+    [403, 'Forbidden', null],
+    [400, '余额不足', null],
+    [429, 'Insufficient Balance', null],
+  ] as const)('HTTP %i「%s」的路由拒绝原因是 %s', (status, message, want) => {
+    expect(
+      new LlmError('llm_http', status, `模型服务返回 HTTP ${status}：${status} ${message}`, 'a').routeRejection,
+    ).toBe(want);
+  });
+
+  it('网络错误与超时不是路由拒绝', () => {
+    expect(new LlmError('llm_network', null, '余额不足', 'a').routeRejection).toBeNull();
+    expect(new LlmError('llm_timeout', null, '余额不足', 'a').routeRejection).toBeNull();
+  });
+
+  it('明确拒绝仅影响当前路由，单次半开探测再次被拒后从返回时重新计时', () => {
+    const a = new RouteBreaker('a');
+    const b = new RouteBreaker('b');
+    a.reject(0, false);
+    expect(a.admit(29_999).allowed).toBe(false);
+    expect(b.admit(1).allowed).toBe(true);
+    expect(a.admit(30_000).probe).toBe(true);
+    a.reject(30_001, false);
+    expect(a.admit(60_002).allowed).toBe(false);
+    a.reject(61_000, true);
+    expect(a.admit(90_999).allowed).toBe(false);
+    expect(a.admit(91_000).probe).toBe(true);
+    a.success(91_001, 100, true);
+    expect(a.state(91_002)).toBe('closed');
+  });
   it('60 秒内 5 次失败打开；每 30 秒放行一次探测；探测成功关闭', () => {
     const b = new RouteBreaker('r', DEFAULT_BREAKER);
     let t = 1_000_000;
@@ -54,6 +94,18 @@ describe('失败型熔断', () => {
     expect(p2.probe).toBe(true);
     b.success(t + 62_000, 200, true);
     expect(b.state(t + 62_000)).toBe('closed');
+  });
+
+  it('已打开后，途中的失败不重复计打开次数，也不释放进行中的探测名额', () => {
+    const b = new RouteBreaker('r', DEFAULT_BREAKER);
+    b.reject(0, false);
+    expect(b.consumeOpened()).toBe(true);
+    expect(b.admit(30_000).probe).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      b.failure(30_001 + i, false);
+    }
+    expect(b.consumeOpened()).toBe(false);
+    expect(b.admit(65_000).allowed).toBe(false);
   });
 
   it('窗口外的失败不累计', () => {
@@ -77,6 +129,18 @@ describe('延迟型熔断', () => {
     const p = b.admit(30_005);
     b.success(30_006, 10_000, p.probe);
     expect(b.state(30_007)).toBe('closed');
+  });
+
+  it('延迟型打开期间失败达到阈值，原因改记为失败型', () => {
+    const b = new RouteBreaker('r', { ...DEFAULT_BREAKER, latencyThresholdMs: 60_000 });
+    for (let i = 0; i < 5; i++) {
+      b.success(i, 70_000, false);
+    }
+    expect(b.openReason).toBe('latency');
+    for (let i = 0; i < 5; i++) {
+      b.failure(100 + i, false);
+    }
+    expect(b.openReason).toBe('failure');
   });
 
   it('慢但成功（首 token 快、输出长、总耗时 100 秒）不打开延迟型熔断', () => {
