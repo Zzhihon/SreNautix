@@ -15,6 +15,7 @@ import type { ServerMetrics } from '../kernel/metrics.js';
 import type { ChannelAdapter } from './channel.js';
 import { NotifyEngine, NotifyFatalError } from './engine.js';
 import { Interactions } from './interactions.js';
+import { Kicker } from './kicker.js';
 import type { DesiredIncidentMessage, MessageSource, NotifyActions } from './ports.js';
 import { NotifyStore } from './store.js';
 
@@ -43,34 +44,6 @@ export const DELIVER_INTERVAL_MS = 1_000;
 /** 飞书按钮回调值的 HMAC 密钥由应用密钥派生，轮换应用密钥后旧卡片的按钮失效。 */
 export function feishuButtonKey(appSecret: string): Buffer {
   return createHash('sha256').update(`srenautix/feishu/button\0${appSecret}`).digest();
-}
-
-class Kicker {
-  private wake: (() => void) | null = null;
-  private pending = false;
-
-  kick(): void {
-    this.pending = true;
-    this.wake?.();
-  }
-
-  wait(ms: number, signal: AbortSignal): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(tm);
-        this.wake = null;
-        this.pending = false;
-        resolve();
-      };
-      const tm = setTimeout(done, ms);
-      this.wake = done;
-      signal.addEventListener('abort', done, { once: true });
-    });
-  }
 }
 
 /**

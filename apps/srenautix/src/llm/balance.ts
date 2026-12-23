@@ -1,4 +1,5 @@
 import type { ModelRoute } from '@srenautix/contract';
+import { sleep } from '../kernel/sleep.js';
 
 /**
  * 账户余额（ADR 0207）：服务方提供余额接口的路由配置 `balance`，worker 定期读取，导出
@@ -102,16 +103,6 @@ export async function watchBalances(
         onError(t.route.id, e as Error);
       }
     }
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, intervalMs);
-      signal.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true },
-      );
-    });
+    await sleep(intervalMs, signal);
   }
 }
