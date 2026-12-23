@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { unauthorized } from '../../kernel/errors.js';
 import { logger } from '../../kernel/log.js';
 import type { ServerMetrics } from '../../kernel/metrics.js';
+import { sleep } from '../../kernel/sleep.js';
 import { DISPOSITIONS, type ClickResult, type Interactions } from '../../notify/interactions.js';
 import { FEEDBACK_REASON_CODES } from '../../proposals/feedback.js';
 import type { ChannelLimiter } from '../../notify/ratelimit.js';
@@ -59,19 +60,6 @@ function mention(u: TgUser): { text: string; entity: TgEntity } {
   const text = displayName(u);
   return { text, entity: { type: 'text_mention', offset: 0, length: text.length, user: u } };
 }
-
-const sleep = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const tm = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(tm);
-        resolve();
-      },
-      { once: true },
-    );
-  });
 
 /** Telegram 的更新处理：按钮回调、对提示消息的回复、/link。webhook 与长轮询共用。 */
 export class TelegramUpdates {
