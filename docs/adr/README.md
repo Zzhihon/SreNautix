@@ -18,7 +18,7 @@
 | [0023](0023-gateway-admission-generation.md) | 由动作目录生成 gateway 的准入策略与 RBAC | 已采纳 | [0024](0024-admission-self-check-cadence.md) [0060](0060-helm-chart-and-profiles.md) |
 | [0024](0024-admission-self-check-cadence.md) | 准入自检的频率与探针标记 | 已采纳 | — |
 | [0025](0025-gitops-pr-compensating-controls.md) | gitops_pr：唯一的 Git 写入路径、补偿控制与冻结 | 已采纳 | [0095](0095-incident-issues-linked-to-prs.md) [0108](0108-remediation-prs.md) [0146](0146-goal-driven-optimization.md) [0155](0155-remediation-change-dedupe-and-alert-facts.md) |
-| [0030](0030-reader-topology-extraction.md) | reader 从集群对象提取拓扑 | 已采纳 | [0033](0033-ksm-history-topology.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
+| [0030](0030-reader-topology-extraction.md) | reader 从集群对象提取拓扑 | 部分取代（见 [0215](0215-reader-recompute-on-relevant-changes.md)） | [0033](0033-ksm-history-topology.md) [0184](0184-stable-incident-identity-on-recurrence.md) [0215](0215-reader-recompute-on-relevant-changes.md) |
 | [0031](0031-reader-hub-protocol.md) | reader 与中心之间的协议 | 已采纳 | — |
 | [0032](0032-declared-evidence-queries.md) | 声明式证据查询的执行与限制 | 已采纳 | — |
 | [0033](0033-ksm-history-topology.md) | 从 kube-state-metrics 历史重建拓扑 | 已采纳 | [0110](0110-reconstruction-and-loop-metrics.md) [0184](0184-stable-incident-identity-on-recurrence.md) |
@@ -36,7 +36,7 @@
 | [0071](0071-console-routing-and-live-data.md) | 控制台的路由、页面状态与实时数据 | 已采纳 | — |
 | [0072](0072-grafana-plugin-packaging.md) | Grafana 插件的打包与后端代理 | 已采纳 | — |
 | [0073](0073-console-end-to-end-tests.md) | 控制台与插件的端到端测试 | 已采纳 | [0154](0154-alert-link-to-incident.md) |
-| [0080](0080-model-layer.md) | 模型层：方言档案、结构化输出与修复阶梯、熔断与故障域 | 部分取代（见 [0098](0098-streaming-model-calls-with-per-route-timeouts.md)） | [0083](0083-stage-b-ledger-and-ladder.md) [0136](0136-renumber-recommendation-ids.md) [0152](0152-last-resort-model-route.md) [0178](0178-deterministic-conclusion-rules.md) [0201](0201-anthropic-messages-routes.md) [0202](0202-probe-before-failure-domain-prebreak.md) |
+| [0080](0080-model-layer.md) | 模型层：方言档案、结构化输出与修复阶梯、熔断与故障域 | 部分取代（见 [0098](0098-streaming-model-calls-with-per-route-timeouts.md)、[0214](0214-explicit-route-rejection-opens-breaker.md)） | [0083](0083-stage-b-ledger-and-ladder.md) [0136](0136-renumber-recommendation-ids.md) [0152](0152-last-resort-model-route.md) [0178](0178-deterministic-conclusion-rules.md) [0201](0201-anthropic-messages-routes.md) [0202](0202-probe-before-failure-domain-prebreak.md) |
 | [0081](0081-egress-and-redaction.md) | 唯一出口、脱敏与蜜标 | 已采纳 | [0158](0158-route-thinking-setting.md) [0177](0177-error-samples-evidence.md) [0201](0201-anthropic-messages-routes.md) |
 | [0082](0082-token-accounting-and-budgets.md) | token 计量与预算 | 已采纳 | [0129](0129-research-input-budget-for-large-incidents.md) |
 | [0083](0083-stage-b-ledger-and-ladder.md) | 阶段 B：代码维护的假设账本、区分性检查与结论阶梯 | 已采纳 | [0169](0169-change-link-grades.md) |
@@ -149,7 +149,7 @@
 | [0199](0199-cluster-map.md) | 全集群地图 | 已采纳 | [0200](0200-policy-allowed-and-declared-dependencies.md) [0203](0203-pdb-protects-and-map-placement.md) [0205](0205-map-core-links-visual-encoding-replay.md) [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
 | [0200](0200-policy-allowed-and-declared-dependencies.md) | 网络策略放行的边与领域包声明的依赖 | 已采纳 | [0203](0203-pdb-protects-and-map-placement.md) [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
 | [0201](0201-anthropic-messages-routes.md) | Anthropic Messages API 路由 | 已采纳 | — |
-| [0202](0202-probe-before-failure-domain-prebreak.md) | 故障域提前熔断前先发一次探测调用 | 已采纳 | — |
+| [0202](0202-probe-before-failure-domain-prebreak.md) | 故障域提前熔断前先发一次探测调用 | 部分取代（见 [0214](0214-explicit-route-rejection-opens-breaker.md)） | — |
 | [0203](0203-pdb-protects-and-map-placement.md) | PodDisruptionBudget 的保护边与事件在地图上的落点 | 已采纳 | [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
 | [0204](0204-chat-first-screen-and-output-truncated.md) | 聊天消息的首屏只有五行；模型输出被截断单独记为失败原因 | 部分取代（见 [0210](0210-chat-judgment-line-and-external-handoff.md)） | [0210](0210-chat-judgment-line-and-external-handoff.md) [0211](0211-chat-brief-root-symptom-impact.md) |
 | [0205](0205-map-core-links-visual-encoding-replay.md) | 地图的核心链路、视觉编码与时间回放 | 已采纳 | [0206](0206-map-replay-change-track.md) [0208](0208-incident-subgraph-declared-deps-and-tiers.md) |
@@ -160,3 +160,5 @@
 | [0210](0210-chat-judgment-line-and-external-handoff.md) | 结论块加判断行，影响行写命中条件；外部上游可以交给其他系统通知 | 部分取代（见 [0211](0211-chat-brief-root-symptom-impact.md)） | [0211](0211-chat-brief-root-symptom-impact.md) |
 | [0211](0211-chat-brief-root-symptom-impact.md) | 结论块按需写根因、现象、影响、下一步；处置建议写在状态行 | 已采纳 | [0212](0212-release-fast-path.md) |
 | [0212](0212-release-fast-path.md) | 发布按推送触发、认同一棵源码树的 ci；镜像在原生 runner 上分架构构建 | 已采纳 | — |
+| [0214](0214-explicit-route-rejection-opens-breaker.md) | 服务方明确拒绝路由时立即熔断；没有发出的探测不算探测失败 | 已采纳 | — |
+| [0215](0215-reader-recompute-on-relevant-changes.md) | reader 只在相关字段变化时重算派生贡献，重算读取当前缓存 | 已采纳 | — |

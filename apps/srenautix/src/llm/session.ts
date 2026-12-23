@@ -183,6 +183,8 @@ interface RoutePlan {
   pool: readonly RouteRuntime[];
   lastResort: boolean;
   preOpened: readonly PreOpenedRoute[];
+  /** 本地熔断阻止了故障域探测，当前会话不能用研判正文代替探测。 */
+  unprobed: ReadonlySet<string>;
 }
 
 function skipText(p: PreOpenedRoute): string {
@@ -302,7 +304,7 @@ export function isNetworkError(e: unknown): boolean {
 }
 
 export class ModelLayer {
-  private readonly domainProbes = new Map<string, { expires: number; result: Promise<DomainProbe> }>();
+  private readonly domainProbes = new Map<string, { expires: number; result: Promise<DomainProbe | null> }>();
 
   constructor(readonly opts: ModelLayerOptions) {}
 
@@ -390,7 +392,11 @@ export class ModelLayer {
       return r;
     } catch (rawErr) {
       const e = classifyError(rawErr, id, signal);
-      if (e instanceof LlmError && e.countsAsFailure) {
+      const rejection = e instanceof LlmError ? e.routeRejection : null;
+      if (rejection) {
+        rt.breaker.reject(Date.now(), admission.probe);
+        this.opts.metrics.routeRejections.inc({ route: id, reason: rejection });
+      } else if (e instanceof LlmError && e.countsAsFailure) {
         rt.breaker.failure(Date.now(), admission.probe);
       } else {
         rt.breaker.neutral(admission.probe);
@@ -404,7 +410,7 @@ export class ModelLayer {
    * 路由的故障域探测结论（ADR 0202）。缓存有效时直接返回（fresh 为 false）；否则发一次探测调用，
    * 进行中的探测由同时到达的会话共用。fresh 为 true 的调用方把这次探测的用量记到自己的研判上
    */
-  domainProbe(rt: RouteRuntime): { result: Promise<DomainProbe>; fresh: boolean } {
+  domainProbe(rt: RouteRuntime): { result: Promise<DomainProbe | null>; fresh: boolean } {
     const id = rt.route.id;
     const hit = this.domainProbes.get(id);
     if (hit && Date.now() < hit.expires) {
@@ -413,7 +419,11 @@ export class ModelLayer {
     const entry = { expires: Number.POSITIVE_INFINITY, result: this.runDomainProbe(rt) };
     this.domainProbes.set(id, entry);
     entry.result.then(
-      () => {
+      (probe) => {
+        if (probe === null) {
+          this.domainProbes.delete(id);
+          return;
+        }
         entry.expires = Date.now() + (this.opts.domainProbeTtlMs ?? DOMAIN_PROBE.ttlMs);
       },
       () => {
@@ -424,7 +434,7 @@ export class ModelLayer {
   }
 
   /** 发一次探测调用：只含固定文本，不含事件数据；与研判调用走同一个客户端、同一套出站检查、计量与熔断器 */
-  private async runDomainProbe(rt: RouteRuntime): Promise<DomainProbe> {
+  private async runDomainProbe(rt: RouteRuntime): Promise<DomainProbe | null> {
     const { metrics } = this.opts;
     const route = rt.route;
     const req: LlmRequest = {
@@ -456,6 +466,10 @@ export class ModelLayer {
       );
       return finish(true, '', turn.usage);
     } catch (e) {
+      // 本地熔断没有发出探测，不计量、不缓存，也不能作为启用独立兜底的依据。
+      if (e instanceof LlmError && e.kind === 'llm_breaker_open') {
+        return null;
+      }
       if (e instanceof LlmError || e instanceof EgressBlocked) {
         return finish(false, e.message.slice(0, 300), none);
       }
@@ -545,6 +559,7 @@ export class ModelSession {
   private async planRoutes(): Promise<RoutePlan> {
     const regular = this.layer.regular;
     const spare = this.layer.lastResort;
+    const unprobed = new Set<string>();
     const checked = await Promise.all(
       this.layer.routes.map(async (rt): Promise<PreOpenedRoute | null> => {
         const component = touchesFailureDomain(this.ctx.incidentComponents, rt.route.failure_domain);
@@ -557,6 +572,10 @@ export class ModelSession {
         }
         const { result, fresh } = this.layer.domainProbe(rt);
         const probe = await result;
+        if (probe === null) {
+          unprobed.add(routeId);
+          return null;
+        }
         if (fresh) {
           this.recordProbe(rt, probe);
         }
@@ -567,9 +586,9 @@ export class ModelSession {
     const opened = new Set(preOpened.map((p) => p.routeId));
     const allOpened = regular.length > 0 && regular.every((r) => opened.has(r.route.id));
     if (spare.length && this.ctx.lastResort && allOpened) {
-      return { pool: spare, lastResort: true, preOpened };
+      return { pool: spare, lastResort: true, preOpened, unprobed };
     }
-    return { pool: regular, lastResort: false, preOpened };
+    return { pool: regular, lastResort: false, preOpened, unprobed };
   }
 
   /** 本次会话发起的探测调用计入研判的用量与出境清单；探测不写调用记录 */
@@ -873,6 +892,9 @@ export class ModelSession {
     let firstTokenMs: number | null;
     const meter = { bytes: 0 };
     try {
+      if (this.routePlan.unprobed.has(route.id)) {
+        throw new LlmError('llm_breaker_open', null, `路由 ${route.id} 规划时熔断，未发出故障域探测`, route.id);
+      }
       ({ turn, firstTokenMs } = await this.layer.call(rt, params, rt.timeouts, cap, this.ctx.signal, meter));
     } catch (e) {
       const ms = Date.now() - started;

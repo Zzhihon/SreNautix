@@ -311,12 +311,33 @@ export class IncidentEngine {
         [inc.incident_id, inc.incident_version, JSON.stringify(inc), reason],
       );
     }
-    await c.query('DELETE FROM server.incident_members WHERE incident_id = $1', [inc.incident_id]);
-    for (const m of inc.members) {
-      await c.query(
-        'INSERT INTO server.incident_members (incident_id, alert_id, joined_version, left_version) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
-        [inc.incident_id, m.alert_id, m.joined_version, m.left_version],
-      );
+    // 只比较成员表实际存储的字段；同一告警离开后重入会产生新的 joined_version。
+    const unchanged =
+      prev &&
+      prev.members.length === inc.members.length &&
+      inc.members.every((m, i) => {
+        const old = prev.members[i]!;
+        return (
+          old.alert_id === m.alert_id && old.joined_version === m.joined_version && old.left_version === m.left_version
+        );
+      });
+    if (!unchanged) {
+      if (prev) {
+        await c.query('DELETE FROM server.incident_members WHERE incident_id = $1', [inc.incident_id]);
+      }
+      if (inc.members.length) {
+        await c.query(
+          `INSERT INTO server.incident_members (incident_id, alert_id, joined_version, left_version)
+           SELECT $1, alert_id, joined_version, left_version FROM unnest($2::text[], $3::int[], $4::int[])
+             AS m(alert_id, joined_version, left_version) ON CONFLICT DO NOTHING`,
+          [
+            inc.incident_id,
+            inc.members.map((m) => m.alert_id),
+            inc.members.map((m) => m.joined_version),
+            inc.members.map((m) => m.left_version),
+          ],
+        );
+      }
     }
     for (const a of inc.aliases) {
       await c.query(

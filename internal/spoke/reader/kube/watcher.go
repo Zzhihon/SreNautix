@@ -55,6 +55,8 @@ type Watcher struct {
 
 	// applyMu 保证 store.Apply 与 sink 的调用顺序一致，事件序号因此按投递顺序单调递增
 	applyMu sync.Mutex
+	// 与事件回调共用提取器和各自的锁，重算时不再维护另一套对象转换逻辑。
+	podSource, networkSource, pdbSource typed
 
 	factory informers.SharedInformerFactory
 	pods    listerscorev1.PodLister
@@ -66,8 +68,6 @@ type Watcher struct {
 	pvs     listerscorev1.PersistentVolumeLister
 	rss     listersappsv1.ReplicaSetLister
 	jobs    listersbatchv1.JobLister
-	nps     cache.Indexer
-	pdbs    cache.Indexer
 
 	fresh *freshness
 	crds  *crdWatcher
@@ -75,7 +75,6 @@ type Watcher struct {
 	dirtyMu  sync.Mutex
 	dirtyPod bool
 	dirtySel bool
-	synced   bool
 }
 
 // New 创建 Watcher。rep 记录提取时跳过的对象。
@@ -95,7 +94,15 @@ func (w *Watcher) Store() *topology.Store { return w.store }
 // Tombstones 返回墓碑表。
 func (w *Watcher) Tombstones() *Tombstones { return w.tomb }
 
+// 每个需要重算或动态停止的 informer 独立串行化单个对象的提取与提交，先于 applyMu。
+// typed 在更新时按值复制，因此锁和停止标志必须由同一 informer 的所有副本共享。
+type sourceGuard struct {
+	sync.Mutex
+	stopped bool
+}
+
 type typed struct {
+	guard    *sourceGuard
 	name     string
 	kind     string
 	informer cache.SharedIndexInformer
@@ -124,16 +131,22 @@ func (w *Watcher) Start(ctx context.Context) error {
 	w.pvs = f.Core().V1().PersistentVolumes().Lister()
 	w.rss = f.Apps().V1().ReplicaSets().Lister()
 	w.jobs = f.Batch().V1().Jobs().Lister()
-	w.nps = npInf.GetIndexer()
+
 	pdbInf := f.Policy().V1().PodDisruptionBudgets().Informer()
-	w.pdbs = pdbInf.GetIndexer()
 
 	generic := func(kind string) func(any) topology.Contribution {
 		return func(obj any) topology.Contribution { return topology.Generic(kind, obj.(metav1.Object)) }
 	}
+	w.podSource = typed{guard: &sourceGuard{}, name: "pods", kind: "Pod", informer: podInf, affectsPods: true, affectsSel: true,
+		extract: func(o any) topology.Contribution { return topology.Pod(w, o.(*corev1.Pod)) }}
+	w.pdbSource = typed{guard: &sourceGuard{}, name: "poddisruptionbudgets", kind: "PodDisruptionBudget", informer: pdbInf,
+		extract: func(o any) topology.Contribution { return topology.PDB(w, o.(*policyv1.PodDisruptionBudget)) }}
+	w.networkSource = typed{guard: &sourceGuard{}, name: "networkpolicies", kind: "NetworkPolicy", informer: npInf,
+		extract: func(o any) topology.Contribution {
+			return topology.NetworkPolicyEdges(w, o.(*networkingv1.NetworkPolicy))
+		}}
 	list := []typed{
-		{name: "pods", kind: "Pod", informer: podInf, affectsPods: true, affectsSel: true,
-			extract: func(o any) topology.Contribution { return topology.Pod(w, o.(*corev1.Pod)) }},
+		w.podSource,
 		{name: "nodes", kind: "Node", informer: f.Core().V1().Nodes().Informer(), extract: generic("Node")},
 		{name: "namespaces", kind: "Namespace", informer: f.Core().V1().Namespaces().Informer(), affectsSel: true},
 		{name: "services", kind: "Service", informer: f.Core().V1().Services().Informer(), extract: generic("Service"), affectsPods: true},
@@ -152,16 +165,12 @@ func (w *Watcher) Start(ctx context.Context) error {
 			extract: func(o any) topology.Contribution {
 				return topology.HPA(o.(*autoscalingv2.HorizontalPodAutoscaler))
 			}},
-		{name: "poddisruptionbudgets", kind: "PodDisruptionBudget", informer: pdbInf,
-			extract: func(o any) topology.Contribution { return topology.PDB(w, o.(*policyv1.PodDisruptionBudget)) }},
+		w.pdbSource,
 		{name: "endpointslices", kind: "EndpointSlice", informer: f.Discovery().V1().EndpointSlices().Informer(),
 			extract: func(o any) topology.Contribution { return topology.EndpointSlice(o.(*discoveryv1.EndpointSlice)) }},
 		{name: "ingresses", kind: "Ingress", informer: f.Networking().V1().Ingresses().Informer(),
 			extract: func(o any) topology.Contribution { return topology.Ingress(o.(*networkingv1.Ingress)) }},
-		{name: "networkpolicies", kind: "NetworkPolicy", informer: npInf,
-			extract: func(o any) topology.Contribution {
-				return topology.NetworkPolicyEdges(w, o.(*networkingv1.NetworkPolicy))
-			}},
+		w.networkSource,
 	}
 	for _, t := range list {
 		if err := w.register(t); err != nil {
@@ -179,11 +188,7 @@ func (w *Watcher) Start(ctx context.Context) error {
 	}
 	// 首次同步完成后，派生贡献（配置引用、CSI node plugin、NetworkPolicy）依赖的对象都已在缓存中，按创建时间整体重算一次
 	w.recompute(true, true, true)
-	w.dirtyMu.Lock()
-	w.synced = true
-	w.dirtyMu.Unlock()
-
-	go w.loop(ctx, list)
+	go w.loop(ctx)
 	if w.crds != nil {
 		go w.crds.run(ctx)
 	}
@@ -208,7 +213,7 @@ func (w *Watcher) register(t typed) error {
 			}
 			w.upsert(t, obj, at)
 		},
-		UpdateFunc: func(_, obj any) { w.upsert(t, obj, w.clock.Now()) },
+		UpdateFunc: func(old, obj any) { w.update(t, old, obj) },
 		DeleteFunc: func(obj any) { w.remove(t, obj) },
 	})
 	return err
@@ -225,7 +230,25 @@ func contributorID(kind string, obj metav1.Object) (string, error) {
 	return topology.Key(kind, obj.GetNamespace(), obj.GetName())
 }
 
+func (w *Watcher) update(t typed, old, obj any) {
+	if pod, ok := obj.(*corev1.Pod); ok && samePodInputs(old.(*corev1.Pod), pod) {
+		w.fresh.event(t.name)
+		return
+	}
+	if t.affectsPods || t.affectsSel {
+		t.affectsPods, t.affectsSel = updateImpact(w, t, old.(metav1.Object), obj.(metav1.Object))
+	}
+	w.upsert(t, obj, w.clock.Now())
+}
+
 func (w *Watcher) upsert(t typed, obj any, at time.Time) {
+	if t.guard != nil {
+		t.guard.Lock()
+		defer t.guard.Unlock()
+		if t.guard.stopped {
+			return
+		}
+	}
 	w.fresh.event(t.name)
 	if t.extract != nil {
 		w.contribute(t.name, t.kind, obj.(metav1.Object), func() topology.Contribution { return t.extract(obj) }, at)
@@ -266,6 +289,13 @@ func (w *Watcher) remove(t typed, obj any) {
 	w.fresh.event(t.name)
 	if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 		obj = d.Obj
+	}
+	if t.guard != nil {
+		t.guard.Lock()
+		defer t.guard.Unlock()
+		if t.guard.stopped {
+			return
+		}
 	}
 	mo := obj.(metav1.Object)
 	now := w.clock.Now()
@@ -313,6 +343,39 @@ func (w *Watcher) rootOwnerOf(p *corev1.Pod) string {
 	return k
 }
 
+// 列表可能早于已处理的删除、更新或同名重建。使用当前缓存中的同一 UID，
+// 避免旧对象恢复已撤销的边，也避免仅状态变化时丢掉配置依赖重算。
+func (w *Watcher) recomputeOne(t typed, listed metav1.Object, initial bool) {
+	t.guard.Lock()
+	defer t.guard.Unlock()
+	if t.guard.stopped {
+		return
+	}
+	obj, exists, err := t.informer.GetStore().Get(listed)
+	if err != nil {
+		w.fresh.watchError(t.name, err)
+		return
+	}
+	if !exists {
+		return
+	}
+	current := obj.(metav1.Object)
+	if current.GetUID() != listed.GetUID() {
+		return
+	}
+	at := w.clock.Now()
+	if initial {
+		at = current.GetCreationTimestamp().UTC()
+	}
+	w.contribute(t.name, t.kind, current, func() topology.Contribution { return t.extract(obj) }, at)
+}
+
+func (w *Watcher) recomputeSource(t typed, initial bool) {
+	for _, obj := range t.informer.GetStore().List() {
+		w.recomputeOne(t, obj.(metav1.Object), initial)
+	}
+}
+
 func (w *Watcher) apply(contributor string, c topology.Contribution, at time.Time) {
 	w.applyMu.Lock()
 	defer w.applyMu.Unlock()
@@ -333,6 +396,9 @@ func (w *Watcher) emit(evs []topology.Event) {
 }
 
 func (w *Watcher) markDirty(pods, sel bool) {
+	if !pods && !sel {
+		return
+	}
 	w.dirtyMu.Lock()
 	defer w.dirtyMu.Unlock()
 	w.dirtyPod = w.dirtyPod || pods
@@ -342,42 +408,18 @@ func (w *Watcher) markDirty(pods, sel bool) {
 // recompute 重算派生贡献。initial 为 true 时用对象的创建时间作为 valid_from。
 func (w *Watcher) recompute(pods, sel, initial bool) {
 	if pods {
-		all, err := w.pods.List(labels.Everything())
-		if err != nil {
-			panic(err)
-		}
-		for _, p := range all {
-			at := w.clock.Now()
-			if initial {
-				at = p.CreationTimestamp.UTC()
-			}
-			w.contribute("pods", "Pod", p, func() topology.Contribution { return topology.Pod(w, p) }, at)
-		}
+		w.recomputeSource(w.podSource, initial)
 	}
 	if sel {
-		for _, o := range w.nps.List() {
-			np := o.(*networkingv1.NetworkPolicy)
-			at := w.clock.Now()
-			if initial {
-				at = np.CreationTimestamp.UTC()
-			}
-			w.contribute("networkpolicies", "NetworkPolicy", np, func() topology.Contribution { return topology.NetworkPolicyEdges(w, np) }, at)
-		}
-		for _, o := range w.pdbs.List() {
-			p := o.(*policyv1.PodDisruptionBudget)
-			at := w.clock.Now()
-			if initial {
-				at = p.CreationTimestamp.UTC()
-			}
-			w.contribute("poddisruptionbudgets", "PodDisruptionBudget", p, func() topology.Contribution { return topology.PDB(w, p) }, at)
-		}
+		w.recomputeSource(w.networkSource, initial)
+		w.recomputeSource(w.pdbSource, initial)
 		if w.crds != nil {
 			w.crds.recompute(initial)
 		}
 	}
 }
 
-func (w *Watcher) loop(ctx context.Context, list []typed) {
+func (w *Watcher) loop(ctx context.Context) {
 	recompute := time.NewTicker(recomputeTick)
 	fresh := time.NewTicker(freshnessTick)
 	expire := time.NewTicker(time.Minute)

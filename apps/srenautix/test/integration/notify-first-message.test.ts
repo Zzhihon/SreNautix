@@ -38,20 +38,24 @@ let now = T0;
 let engine: NotifyEngine;
 const metrics = new ServerMetrics('server', false);
 
-async function seed(o: {
-  root: string;
-  alertname: string;
-  labels: Record<string, string>;
-  severity: 'critical' | 'warning';
-  firstFiring: Date;
-  /** 告警第一次在 Alertmanager 中被看到的时刻；不来自 Alertmanager 时为 null */
-  seen: Date | null;
-  created: Date;
-  splitFrom: string | null;
-}): Promise<string> {
+async function seed(
+  o: {
+    root: string;
+    alertname: string;
+    labels: Record<string, string>;
+    severity: 'critical' | 'warning';
+    firstFiring: Date;
+    /** 告警第一次在 Alertmanager 中被看到的时刻；不来自 Alertmanager 时为 null */
+    seen: Date | null;
+    created: Date;
+    splitFrom: string | null;
+  },
+  target = db,
+  cluster = CLUSTER,
+): Promise<string> {
   const fp = randomUUID().replace(/-/g, '').slice(0, 16);
   const alertId = `${fp}@${Math.floor(o.firstFiring.getTime() / 1000)}`;
-  await db.server.query(
+  await target.server.query(
     `INSERT INTO server.alert_state (alert_id, cluster_id, fingerprint, source, alertname, labels, annotations, severity, status,
        suppressed, starts_at, ends_at, classification, entity_resolution, component, received_at, last_seen_at, updated_at,
        alertmanager_seen_at)
@@ -59,7 +63,7 @@ async function seed(o: {
        '{"role":"symptom","source":"label","confidence":1,"catalog_entry":null,"chronic":false}', 'labels', $8, now(), now(), now(), $10)`,
     [
       alertId,
-      CLUSTER,
+      cluster,
       fp,
       o.alertname,
       JSON.stringify({ alertname: o.alertname, severity: o.severity, ...o.labels }),
@@ -74,7 +78,7 @@ async function seed(o: {
   const inc: Incident = {
     ...baseIncident(),
     incident_id: id,
-    cluster_id: CLUSTER,
+    cluster_id: cluster,
     label: `${o.root}:${o.firstFiring.toISOString()}`,
     incident_version: 1,
     state: 'firing',
@@ -103,18 +107,18 @@ async function seed(o: {
     created_at: o.created.toISOString(),
     updated_at: o.created.toISOString(),
   };
-  await db.server.query(
+  await target.server.query(
     `INSERT INTO server.incidents (incident_id, cluster_id, label, version, state, severity, first_firing_at, root_component,
        split_from, body, created_at)
      VALUES ($1, $2, $3, 1, 'firing', $4, $5, $6, $7, $8, $9)`,
-    [id, CLUSTER, inc.label, o.severity, o.firstFiring, o.root, o.splitFrom, JSON.stringify(inc), o.created],
+    [id, cluster, inc.label, o.severity, o.firstFiring, o.root, o.splitFrom, JSON.stringify(inc), o.created],
   );
-  await db.server.query(
+  await target.server.query(
     'INSERT INTO server.incident_members (incident_id, alert_id, joined_version, left_version) VALUES ($1, $2, 1, NULL)',
     [id, alertId],
   );
   const report = { ...stageA([]), incident_id: id, incident_version: 1, rendered_at: o.created.toISOString() };
-  await db.server.query(
+  await target.server.query(
     `INSERT INTO server.stage_a_reports (report_id, incident_id, incident_version, disposition, evidence_fingerprint, degraded, body,
        first_firing_at, rendered_at)
      VALUES ($1, $2, 1, $3, $4, false, $5, $6, $7)`,
@@ -143,6 +147,16 @@ async function observed(labels: Record<string, string>): Promise<{ count: number
   return { count, sum };
 }
 
+function reportSource(target: TestDb) {
+  return new ReportSource(
+    target.server,
+    new FeedbackService(target.server, metrics),
+    new TopologyStore(target.server),
+    { alertTitle: () => null, actionVerify: () => null, links: NO_LINKS },
+    { prefix: '', consoleUrl: 'https://srenautix.example.test' },
+  );
+}
+
 beforeAll(async () => {
   db = await newTestDb();
   await migrateExpand(db.server, 'server', serverTracks);
@@ -150,13 +164,7 @@ beforeAll(async () => {
   await fs.start();
   fs.on('POST', send, [fixture('telegram', 'send-message.ok')]);
   const store = new NotifyStore(db.server);
-  const reports = new ReportSource(
-    db.server,
-    new FeedbackService(db.server, metrics),
-    new TopologyStore(db.server),
-    { alertTitle: () => null, actionVerify: () => null, links: NO_LINKS },
-    { prefix: '', consoleUrl: 'https://srenautix.example.test' },
-  );
+  const reports = reportSource(db);
   const source = new PgMessageSource(
     db.server,
     {
@@ -305,4 +313,56 @@ describe('首条消息时延', () => {
       sum: 17,
     });
   });
+});
+
+it('批量准备通知按集群区分同名组件，告警按事件归属，研判按历史版本引用证据', async () => {
+  const isolated = await newTestDb();
+  try {
+    await migrateExpand(isolated.server, 'server', serverTracks);
+    const root = 'Deployment:shop/api';
+    const rows = [];
+    for (const cluster of ['east', 'west']) {
+      const id = await seed(
+        {
+          root,
+          alertname: 'KubeDeploymentReplicasMismatch',
+          labels: {},
+          severity: 'warning',
+          firstFiring: sec(0),
+          seen: sec(1),
+          created: sec(2),
+          splitFrom: null,
+        },
+        isolated,
+        cluster,
+      );
+      await isolated.server.query(
+        'INSERT INTO server.component_names (cluster_id, component, display_name) VALUES ($1,$2,$3)',
+        [cluster, root, cluster],
+      );
+      const {
+        rows: [record],
+      } = await isolated.server.query<{ body: Incident }>('SELECT body FROM server.incidents WHERE incident_id=$1', [
+        id,
+      ]);
+      rows.push({
+        body: { ...record!.body, incident_version: 2 },
+        report: { ...stageA([]), incident_id: id, incident_version: 2 },
+      });
+    }
+    const east = rows[0]!.body;
+    await isolated.server.query(
+      `INSERT INTO server.research_runs (run_id,incident_id,incident_version,reason,state,started_at)
+      VALUES ($1,$2,1,'created','completed',now())`,
+      [randomUUID(), east.incident_id],
+    );
+    const inputs = await reportSource(isolated).inputs(rows, 'zh');
+    expect(inputs.map((x) => x.incident.component_names)).toEqual([{ [root]: 'east' }, { [root]: 'west' }]);
+    expect(inputs.map((x) => x.alerts.map((a) => a.alert_id))).toEqual(rows.map((r) => [r.body.members[0]!.alert_id]));
+    expect(inputs[0]!.stageA?.incident_version).toBe(2);
+    expect(inputs[0]!.researchStageA).toMatchObject({ incident_id: east.incident_id, incident_version: 1 });
+    expect(inputs[1]!.researchStageA).toBeNull();
+  } finally {
+    await isolated.close();
+  }
 });

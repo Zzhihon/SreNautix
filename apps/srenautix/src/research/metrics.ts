@@ -152,9 +152,16 @@ export class WorkerMetrics extends BaseMetrics {
     registers: [this.registry],
   });
 
+  readonly routeRejections = new Counter({
+    name: 'srenautix_llm_route_rejections_total',
+    help: '服务方明确拒绝路由的次数，按路由和原因（balance 余额或额度不足，model 模型无权限或没有供给）',
+    labelNames: ['route', 'reason'] as const,
+    registers: [this.registry],
+  });
+
   readonly routesAvailable = new Gauge({
     name: 'srenautix_llm_routes_available',
-    help: '可用的模型路由数；为 0 时阶段 B 不运行，只出阶段 A',
+    help: '已加载且出站策略允许的模型路由数，不代表最近调用成功；为 0 时只出阶段 A',
     registers: [this.registry],
   });
 

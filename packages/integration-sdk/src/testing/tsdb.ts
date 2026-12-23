@@ -109,7 +109,14 @@ export async function startPrometheus(series: FixtureMetricSeries[]): Promise<Ts
   if (series.length) {
     const om = join(dir, 'fixtures.om');
     writeFileSync(om, exposition(series, 's', true));
-    execFileSync(bins['promtool']!, ['tsdb', 'create-blocks-from', 'openmetrics', om, data], { stdio: 'pipe' });
+    // 一次性测试库只回填一次，不接收实时写入。减少跨天夹具生成的小块，不改变采样点或查询步长。
+    execFileSync(
+      bins['promtool']!,
+      ['tsdb', 'create-blocks-from', 'openmetrics', '--max-block-duration=24h', om, data],
+      {
+        stdio: 'pipe',
+      },
+    );
   }
   const cfg = join(dir, 'prometheus.yml');
   writeFileSync(cfg, 'global:\n  evaluation_interval: 1m\n');

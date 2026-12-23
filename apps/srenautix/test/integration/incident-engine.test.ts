@@ -582,6 +582,16 @@ describe('事件引擎', () => {
     ).rows[0]!.body;
     expect(body.root.component).toBe('Deployment:shop/api');
     expect(body.members).toHaveLength(10);
+    const projection = await db.server.query(
+      `SELECT alert_id, joined_version, left_version FROM server.incident_members
+       WHERE incident_id = $1 ORDER BY joined_version`,
+      [body.incident_id],
+    );
+    expect(projection.rows).toEqual(
+      body.members
+        .map(({ alert_id, joined_version, left_version }) => ({ alert_id, joined_version, left_version }))
+        .sort((a, b) => a.joined_version - b.joined_version),
+    );
 
     // web 到顶：系列键不同，另一个事件
     const web = await occur('web', 'hpa', 20);

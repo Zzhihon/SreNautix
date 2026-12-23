@@ -2,6 +2,7 @@ package topology
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -235,6 +236,20 @@ func configRefs(lk Lookup, pod *corev1.Pod, c *Contribution) {
 	for _, id := range ids {
 		c.Edges = append(c.Edges, edges[id])
 	}
+}
+
+// ConfigRefsChanged 判断 ConfigMap 的取值变化是否影响 configRefs 的结果：它只使用每个键里引用的 Service。
+// 台账、进度这类频繁改写但不引用 Service 的 ConfigMap 不需要重算 Pod。
+func ConfigRefsChanged(lk Lookup, old, next *corev1.ConfigMap) bool {
+	differs := func(a, b map[string]string) bool {
+		for k, v := range a {
+			if v != b[k] && !slices.Equal(FindServiceRefs(lk, next.Namespace, v), FindServiceRefs(lk, next.Namespace, b[k])) {
+				return true
+			}
+		}
+		return false
+	}
+	return differs(old.Data, next.Data) || differs(next.Data, old.Data)
 }
 
 // PVC 贡献 PVC → PV。

@@ -44,6 +44,7 @@ import {
 } from './alert-condition.js';
 import { cardApplies, splitCardCheckArgs } from './card-checks.js';
 import { decideNovelty, isRoutine, sampleOffsets, type NoveltyOptions, type NoveltySample } from './novelty.js';
+import { sharePendingMetrics } from './pending-metrics.js';
 import { requiredEvidence } from './required.js';
 
 /**
@@ -604,7 +605,8 @@ export class PackEvidence implements EvidenceRunner {
     const endOf = (p: Planned) => (extend && extend.until > anchoredOf(p) ? extend.until : anchoredOf(p));
     const probeAt = Math.min(now, Math.max(...plan.map(endOf)));
     const fallbackAt = Math.min(now, Math.max(...plan.map(anchoredOf)));
-    const ds: EvidenceDataSource = await this.source.dataSource(probeAt, Date.now(), fallbackAt);
+    const source = await this.source.dataSource(probeAt, Date.now(), fallbackAt);
+    const ds = sharePendingMetrics(source, signal);
     const keys = new Set(plan.flatMap((p) => Object.values(this.rt.set.cards.get(p.card)!.signals)));
     const resolutions: Map<string, SignalResolution> = await this.source.resolve(this.rt.set, keys, ds, probeAt);
     const missing = [...keys].filter((k) => resolutions.get(k)?.index === null);
@@ -717,7 +719,7 @@ export class PackEvidence implements EvidenceRunner {
           .filter((x) => x.r.verdict === 'abnormal' && this.rt.set.cards.get(x.p.card)!.def.baseline !== false)
           .map((x) => ({ ...x, at: anchors.get(x.p)! })),
         o,
-        ds,
+        source,
         resolutions,
         signal,
         seed,
@@ -746,7 +748,7 @@ export class PackEvidence implements EvidenceRunner {
       extend && extend.until > anchoredOf(t) ? extend.until : anchoredOf(t);
     const probeAt = Math.min(now, Math.max(...tasks.map(endOf)));
     const fallbackAt = Math.min(now, Math.max(...tasks.map(anchoredOf)));
-    const ds: EvidenceDataSource = await this.source.dataSource(probeAt, Date.now(), fallbackAt);
+    const ds = sharePendingMetrics(await this.source.dataSource(probeAt, Date.now(), fallbackAt), signal);
     const results = await pool(tasks, this.o.concurrency, signal, async (task) => {
       const started = performance.now();
       try {
@@ -835,7 +837,7 @@ export class PackEvidence implements EvidenceRunner {
   private async baseline(
     abnormal: Array<{ p: Planned; r: Omit<EvidenceResult, 'ref'>; at: number }>,
     o: NoveltyOptions,
-    ds: EvidenceDataSource,
+    source: EvidenceDataSource,
     resolutions: Map<string, SignalResolution>,
     signal: AbortSignal,
     seed: string,
@@ -844,6 +846,7 @@ export class PackEvidence implements EvidenceRunner {
       return;
     }
     const limit = AbortSignal.any([signal, AbortSignal.timeout(o.timeoutMs)]);
+    const ds = sharePendingMetrics(source, limit);
     const notBefore = this.o.metricsRetentionMs ? Date.now() - this.o.metricsRetentionMs : -Infinity;
     const tasks = abnormal.flatMap((x, card) => {
       const from = Date.parse(x.r.window.from);

@@ -57,16 +57,13 @@ interface Atom {
 const short = (key: string) => key.slice(key.indexOf(':') + 1);
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** 序列在 to 之前的点（非空） */
-function points(s: MetricSeries, to: number): Array<{ t: number; v: number }> {
-  const out: Array<{ t: number; v: number }> = [];
-  s.times.forEach((t, i) => {
-    const v = s.values[i];
-    if (t <= to && v !== null && v !== undefined) {
-      out.push({ t, v });
-    }
-  });
-  return out;
+/** up=0 也是一个有效采样点，只有空值代表缺失。 */
+function hasValue(s: MetricSeries, i: number): boolean {
+  return s.values[i] !== null && s.values[i] !== undefined;
+}
+
+function hasPoint(s: MetricSeries, from: number, to: number): boolean {
+  return s.times.some((t, i) => t >= from && t <= to && hasValue(s, i));
 }
 
 /**
@@ -79,25 +76,23 @@ function retiredAt(
   stepMs: number,
   ksmAlive: boolean,
 ): { at: number; how: Atom['how'] } | null {
-  const ps = points(s, to);
-  let last = -1;
-  ps.forEach((p, i) => {
-    if (p.v > 0) {
-      last = i;
+  let after: number | undefined;
+  for (let i = s.times.length - 1; i >= 0; i--) {
+    const t = s.times[i]!;
+    const v = s.values[i];
+    if (t > to || v === null || v === undefined) {
+      continue;
     }
-  });
-  if (last < 0) {
-    return null;
+    if (v > 0) {
+      if (after !== undefined) {
+        return { at: after, how: 'scaled_to_zero' };
+      }
+      // kube-state-metrics 自身中断不能当作删除。
+      return ksmAlive && to - t >= RETIRE_SETTLE_MS ? { at: t + stepMs, how: 'deleted' } : null;
+    }
+    after = t;
   }
-  const after = ps[last + 1];
-  if (after) {
-    return { at: after.t, how: 'scaled_to_zero' };
-  }
-  // kube-state-metrics 自己没有数据时，全部序列一起中断，不是删除
-  if (!ksmAlive || to - ps[last]!.t < RETIRE_SETTLE_MS) {
-    return null;
-  }
-  return { at: ps[last]!.t + stepMs, how: 'deleted' };
+  return null;
 }
 
 /** 退役变更的 change_id：第一个退役的工作负载与时刻，组里后来加入的工作负载不改变它 */
@@ -112,12 +107,21 @@ function retireId(clusterId: string, first: Atom): string {
  * - scrape_jobs：退役之前 SCRAPE_LOOKBACK_MS 内的目标全部是这次退役的工作负载的 Pod、之后没有目标的抓取 job；
  * - planned_by：退役之前 PLAN_LOOKBACK_MS 内最近一次触及这些工作负载、管理应用或其上层应用的 Git 提交
  */
-export async function deriveRetirements(series: RetireSeries, ctx: RetireContext): Promise<ChangeEvent[]> {
+export function deriveRetirements(series: RetireSeries, ctx: RetireContext): Promise<ChangeEvent[]> {
+  return deriveFromReplicas(series, ctx, async () => ({ targets: series.targets, plans: ctx.plans }));
+}
+
+/** 没有退役候选时，无需查询所有 Pod 的 up 序列或读取变更记录。 */
+export async function deriveFromReplicas(
+  series: Omit<RetireSeries, 'targets'>,
+  ctx: Omit<RetireContext, 'plans'>,
+  loadRelated: () => Promise<{ targets: MetricSeries[]; plans: readonly ChangeEvent[] }>,
+): Promise<ChangeEvent[]> {
   const step = ctx.stepMs;
   const workloads = (Object.keys(KINDS) as Array<keyof typeof KINDS>).flatMap((k) =>
     series[k].map((s) => ({ kind: KINDS[k], name: s.labels[k], namespace: s.labels.namespace, s })),
   );
-  const ksmAlive = workloads.some(({ s }) => points(s, ctx.to).some((p) => p.t >= ctx.to - 2 * step));
+  const ksmAlive = workloads.some(({ s }) => hasPoint(s, ctx.to - 2 * step, ctx.to));
   const atoms: Atom[] = [];
   for (const w of workloads) {
     if (!w.name || !w.namespace) {
@@ -132,6 +136,7 @@ export async function deriveRetirements(series: RetireSeries, ctx: RetireContext
   if (!atoms.length) {
     return [];
   }
+  const { targets: samples, plans } = await loadRelated();
   atoms.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
   const first = atoms[0]!.at;
   const last = atoms[atoms.length - 1]!.at;
@@ -154,6 +159,7 @@ export async function deriveRetirements(series: RetireSeries, ctx: RetireContext
       groups.push([a]);
     }
   }
+  const targets = groupTargets(samples, ctx.to);
   const out: ChangeEvent[] = [];
   for (const g of groups) {
     const time = g[0]!.at;
@@ -162,9 +168,9 @@ export async function deriveRetirements(series: RetireSeries, ctx: RetireContext
     const parents = managers.length
       ? [...new Set([...(await ctx.managers(managers, time - MANAGER_LOOKBACK_MS, time)).values()].flat())]
       : [];
-    const jobs = await scrapeJobs(series.targets, new Set(keys), time, Math.max(...g.map((a) => a.at)), ctx);
+    const jobs = await scrapeJobs(targets, new Set(keys), time, g[g.length - 1]!.at, ctx);
     const touched = new Set([...keys, ...managers, ...parents]);
-    const plan = [...ctx.plans]
+    const plan = [...plans]
       .filter((c) => {
         const t = Date.parse(c.time);
         return (
@@ -211,36 +217,62 @@ export async function deriveRetirements(series: RetireSeries, ctx: RetireContext
   return out.sort((a, b) => a.time.localeCompare(b.time) || a.change_id.localeCompare(b.change_id));
 }
 
+interface ScrapeJob {
+  job: string;
+  list: MetricSeries[];
+  lastSeen: number;
+}
+
+/** 同一查询窗口只汇总一次。长窗口的采样点数可能超过函数参数上限。 */
+function groupTargets(targets: readonly MetricSeries[], to: number): ScrapeJob[] {
+  const byJob = new Map<string, ScrapeJob>();
+  for (const s of targets) {
+    const job = s.labels.job;
+    if (!job) {
+      continue;
+    }
+    let group = byJob.get(job);
+    if (!group) {
+      group = { job, list: [], lastSeen: -Infinity };
+      byJob.set(job, group);
+    }
+    group.list.push(s);
+    for (let i = 0; i < s.times.length; i++) {
+      const t = s.times[i]!;
+      if (t <= to && t > group.lastSeen && hasValue(s, i)) {
+        group.lastSeen = t;
+      }
+    }
+  }
+  return [...byJob.values()].sort((a, b) => a.job.localeCompare(b.job));
+}
+
 /**
  * 随退役失去全部目标的抓取 job：在 [退役 − SCRAPE_LOOKBACK_MS, 退役] 内出现过的目标 Pod 全部属于被退役的工作负载
  * （拓扑在退役之前两个步长时的属主），最后一个目标不晚于最后一次退役之后 RETIRE_SETTLE_MS，并且到 to 为止已经消失
  */
 async function scrapeJobs(
-  targets: readonly MetricSeries[],
+  targets: readonly ScrapeJob[],
   retired: ReadonlySet<string>,
   time: number,
   lastRetire: number,
-  ctx: RetireContext,
+  ctx: Pick<RetireContext, 'to' | 'stepMs' | 'podOwners'>,
 ): Promise<Array<{ job: string; targets: number }>> {
-  const byJob = new Map<string, MetricSeries[]>();
-  for (const s of targets) {
-    const job = s.labels.job;
-    if (job) {
-      byJob.set(job, [...(byJob.get(job) ?? []), s]);
-    }
-  }
-  const owners = await ctx.podOwners(time - 2 * ctx.stepMs);
+  let lookup: ((podKey: string) => string | null) | undefined;
   const out: Array<{ job: string; targets: number }> = [];
-  for (const [job, list] of [...byJob].sort(([a], [b]) => a.localeCompare(b))) {
-    const all = list.flatMap((s) => points(s, ctx.to).map((p) => p.t));
-    const lastSeen = Math.max(...all);
-    if (!all.length || lastSeen > lastRetire + RETIRE_SETTLE_MS || lastSeen >= ctx.to - 2 * ctx.stepMs) {
+  for (const { job, list, lastSeen } of targets) {
+    if (
+      lastSeen < time - SCRAPE_LOOKBACK_MS ||
+      lastSeen > lastRetire + RETIRE_SETTLE_MS ||
+      lastSeen >= ctx.to - 2 * ctx.stepMs
+    ) {
       continue;
     }
-    const before = list.filter((s) => points(s, time).some((p) => p.t >= time - SCRAPE_LOOKBACK_MS));
+    const before = list.filter((s) => hasPoint(s, time - SCRAPE_LOOKBACK_MS, time));
     if (!before.length) {
       continue;
     }
+    const owners = (lookup ??= await ctx.podOwners(time - 2 * ctx.stepMs));
     const mine = before.every((s) => {
       const pod = s.labels.pod && s.labels.namespace ? tryNodeKey('Pod', s.labels.namespace, s.labels.pod) : null;
       const owner = pod ? owners(pod) : null;
