@@ -27,7 +27,7 @@ import { impactLine, type Classification, type ExternalRoots, type ExternalWindo
 import type { LinkSettings } from './links.js';
 import type { DesiredIncidentMessage, FirstMessage, MessageSource, WithheldIncident } from './ports.js';
 import { currentClaims } from '../incident/claims.js';
-import { withComponentNames } from '../incident/names.js';
+import { componentNames, incidentComponentKeys } from '../incident/names.js';
 import { incidentOnsetMs, incidentOrigin } from '../incident/onset.js';
 import { researchRoots, type OwnerLookup } from '../incident/research-root.js';
 
@@ -125,10 +125,13 @@ export class ReportSource {
       'SELECT incident_id, body FROM server.proposals WHERE incident_id = ANY($1::uuid[])',
       [ids],
     );
-    const runs = await this.pool.query<ResearchMirror & { incident_id: string }>(
-      `SELECT DISTINCT ON (incident_id) incident_id, run_id, state, disposition, conclusion_level, root_component, output, error,
+    const runs = await this.pool.query<ResearchMirror & { incident_id: string; research_report: StageAReport | null }>(
+      `SELECT r.*, s.body AS research_report FROM (
+         SELECT DISTINCT ON (incident_id) incident_id, run_id, state, disposition, conclusion_level, root_component, output, error,
               incident_version, started_at::text AS started_at, finished_at::text AS finished_at
-         FROM server.research_runs WHERE incident_id = ANY($1::uuid[]) ORDER BY incident_id, started_at DESC`,
+         FROM server.research_runs WHERE incident_id = ANY($1::uuid[]) ORDER BY incident_id, started_at DESC
+       ) r LEFT JOIN server.stage_a_reports s ON r.state = 'completed'
+         AND s.incident_id = r.incident_id AND s.incident_version = r.incident_version`,
       [ids],
     );
     const queue = await this.pool.query<{ incident_id: string; state: string; skip_reason: string | null }>(
@@ -153,41 +156,68 @@ export class ReportSource {
       propMap.set(x.incident_id, [...(propMap.get(x.incident_id) ?? []), x.body]);
     }
     const runMap = new Map(
-      runs.rows.map((x) => [
-        x.incident_id,
+      runs.rows.map(({ research_report, ...run }) => [
+        run.incident_id,
         {
-          ...x,
-          started_at: x.started_at ? new Date(x.started_at).toISOString() : null,
-          finished_at: x.finished_at ? new Date(x.finished_at).toISOString() : null,
+          report: research_report,
+          research: {
+            ...run,
+            started_at: run.started_at ? new Date(run.started_at).toISOString() : null,
+            finished_at: run.finished_at ? new Date(run.finished_at).toISOString() : null,
+          },
         },
       ]),
     );
     const queueMap = new Map(queue.rows.map((x) => [x.incident_id, x]));
-    const out: ComposeInput[] = [];
-    for (const { body: raw, report, missing } of rows) {
-      const inc = await withComponentNames(this.pool, raw);
-      const q = queueMap.get(inc.incident_id);
-      const run = runMap.get(inc.incident_id) ?? null;
-      // 研判输出中的 card:<n> 按研判所用事件版本的阶段 A 报告编号
-      let researchStageA: StageAReport | null = null;
-      if (run?.state === 'completed' && run.incident_version !== undefined) {
-        const r = await this.pool.query<{ body: StageAReport }>(
-          'SELECT body FROM server.stage_a_reports WHERE incident_id = $1 AND incident_version = $2',
-          [inc.incident_id, run.incident_version],
-        );
-        researchStageA = r.rows[0]?.body ?? null;
+    // 保留 alertsById 的排序；每个事件只拿自己的当前成员，同一告警可出现在多个事件中。
+    const buckets = new Map<string, Alert[][]>();
+    const byCluster = new Map<string, Set<string>>();
+    const prepared = rows.map((row) => {
+      const inc = row.body;
+      const keys = incidentComponentKeys(inc);
+      const wanted = byCluster.get(inc.cluster_id) ?? new Set<string>();
+      for (const key of keys) {
+        wanted.add(key);
       }
-      const alerts = await alertsById(
-        this.pool,
-        inc.members.filter((m) => m.left_version === null).map((m) => m.alert_id),
-      );
+      byCluster.set(inc.cluster_id, wanted);
+      const alerts: Alert[] = [];
+      for (const id of new Set(inc.members.filter((m) => m.left_version === null).map((m) => m.alert_id))) {
+        const targets = buckets.get(id) ?? [];
+        targets.push(alerts);
+        buckets.set(id, targets);
+      }
+      return { row, keys, alerts };
+    });
+    for (const alert of await alertsById(this.pool, [...buckets.keys()])) {
+      for (const group of buckets.get(alert.alert_id) ?? []) {
+        group.push(alert);
+      }
+    }
+    const names = new Map<string, Record<string, string>>();
+    for (const [cluster, keys] of byCluster) {
+      names.set(cluster, await componentNames(this.pool, cluster, keys));
+    }
+    const out: ComposeInput[] = [];
+    for (const {
+      row: { body: raw, report, missing },
+      keys,
+      alerts,
+    } of prepared) {
+      const labels = names.get(raw.cluster_id)!;
+      const inc = {
+        ...raw,
+        component_names: Object.fromEntries(keys.filter((k) => Object.hasOwn(labels, k)).map((k) => [k, labels[k]!])),
+      };
+      const q = queueMap.get(inc.incident_id);
+      // card:<n> 以本次研判使用的版本为准，不能直接使用最新报告。
+      const latest = runMap.get(inc.incident_id);
       out.push({
         incident: inc,
         stageA: report,
         stageAMissing: report ? null : (missing ?? null),
-        researchStageA,
+        researchStageA: latest?.report ?? null,
         alerts,
-        research: run,
+        research: latest?.research ?? null,
         researchRootMismatch: roots.get(inc.incident_id)?.mismatch ?? false,
         researchPending: q?.state === 'queued' || q?.state === 'leased',
         stageAOnlyReason: q?.state === 'skipped' ? q.skip_reason : null,
