@@ -191,6 +191,47 @@ describe('退役推导（ADR 0161）', () => {
     expect(early.some((c) => c.targets.includes(sts('master')))).toBe(false);
   });
 
+  it('只有抓取目标可能随退役消失时才查历史拓扑，同组共用退役前两个步长的快照', async () => {
+    const input = retireSeries();
+    const base = ctx();
+    const lookups: number[] = [];
+    const context = {
+      ...base,
+      podOwners: (at: number) => {
+        lookups.push(at);
+        return base.podOwners(at);
+      },
+    };
+    expect(await deriveRetirements(input, context)).toEqual(await deriveRetirements(input, base));
+    expect(lookups).toEqual([DELETED - 2 * STEP]);
+    expect(await deriveRetirements({ ...input, targets: [] }, context)).toHaveLength(2);
+    expect(lookups).toHaveLength(1);
+  });
+
+  it('长窗口里同一 job 的历史点超过函数参数上限，退役归属仍与短窗口一致', async () => {
+    const input = retireSeries();
+    const expected = await deriveRetirements(input, ctx());
+    const count = 14 * 24 * 60;
+    const history = Array.from({ length: count }, (_, i) => FROM - (count - i) * STEP);
+    for (const s of input.targets) {
+      s.times = history.concat(s.times);
+      s.values = history.map<number | null>(() => 1).concat(s.values);
+    }
+    expect(await deriveRetirements(input, ctx([], { from: history[0]! }))).toEqual(expected);
+  });
+
+  it('退役前一小时边界的 up=0 也是有效目标，忽略空值与窗口后的点', async () => {
+    const input = retireSeries();
+    const mixed = input.targets.find((s) => s.labels.job === 'mixed')!;
+    mixed.times = [DELETED - 60 * STEP, DELETED + 5 * STEP, NOW, NOW + STEP];
+    mixed.values = [0, 0, null, 1];
+    const jobs = async () =>
+      (await deriveRetirements(input, ctx())).find((c) => c.targets.includes(sts('master')))!.scrape_jobs;
+    expect(await jobs()).toEqual(['mixed', 'store']);
+    mixed.values[2] = 0;
+    expect(await jobs()).toEqual(['store']);
+  });
+
   it('job 的目标里有别的工作负载的 Pod 时，不算随退役失去目标', async () => {
     const out = await deriveRetirements(retireSeries({ other: true }), ctx());
     expect(out.find((c) => c.targets.includes(sts('master')))!.scrape_jobs).toEqual(['store']);

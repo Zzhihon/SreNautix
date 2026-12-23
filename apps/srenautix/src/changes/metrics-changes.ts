@@ -1,4 +1,4 @@
-import type { ChangeEvent, MetricSeries } from '@srenautix/contract';
+import type { ChangeEvent } from '@srenautix/contract';
 import { TopologyGraph } from '@srenautix/core';
 import { DatasourceError } from '@srenautix/integration-sdk';
 import type { EvidenceDataSource } from '@srenautix/packs-sdk';
@@ -7,7 +7,7 @@ import { logger } from '../kernel/log.js';
 import type { TopologyStore } from '../topology/store.js';
 import { managersOf } from './ksm-rollouts.js';
 import { ARGOCD_SYNC_QUERY, outOfSyncApplications, PENDING_SYNC_STEP_MS, pendingSyncChanges } from './pending-sync.js';
-import { deriveRetirements, PLAN_LOOKBACK_MS, RETIRE_QUERIES, RETIRE_STEP_MS, type RetireSeries } from './retire.js';
+import { deriveFromReplicas, PLAN_LOOKBACK_MS, RETIRE_QUERIES, RETIRE_STEP_MS } from './retire.js';
 import { changesInWindow } from './service.js';
 
 /**
@@ -69,26 +69,31 @@ export class MetricsChanges {
     }
     try {
       const ds = await this.o.dataSource(b);
-      const entries: Array<[string, MetricSeries[]]> = [];
-      for (const [k, q] of Object.entries(RETIRE_QUERIES)) {
-        entries.push([k, await this.range(ds, q, a, b, RETIRE_STEP_MS)]);
-      }
-      const series = Object.fromEntries(entries) as RetireSeries;
-      const plans = await changesInWindow(this.o.pool, this.o.clusterId, new Date(a - PLAN_LOOKBACK_MS), new Date(b));
-      const out = await deriveRetirements(series, {
-        clusterId: this.o.clusterId,
-        from: a,
-        to: b,
-        stepMs: RETIRE_STEP_MS,
-        groupWithinMs: this.o.groupWithinMs,
-        podOwners: async (at) => {
-          const snap = await this.o.topology.at(this.o.clusterId, new Date(at));
-          const g = new TopologyGraph(snap.nodes, snap.edges, snap.version);
-          return (k) => (g.has(k) ? g.componentOf(k) : null);
+      const read = (expr: string) => this.range(ds, expr, a, b, RETIRE_STEP_MS);
+      const out = await deriveFromReplicas(
+        {
+          deployment: await read(RETIRE_QUERIES.deployment),
+          statefulset: await read(RETIRE_QUERIES.statefulset),
+          daemonset: await read(RETIRE_QUERIES.daemonset),
         },
-        managers: (keys, f, t) => managersOf(this.o.pool, this.o.clusterId, [...keys], new Date(f), new Date(t)),
-        plans,
-      });
+        {
+          clusterId: this.o.clusterId,
+          from: a,
+          to: b,
+          stepMs: RETIRE_STEP_MS,
+          groupWithinMs: this.o.groupWithinMs,
+          podOwners: async (at) => {
+            const snap = await this.o.topology.at(this.o.clusterId, new Date(at));
+            const g = new TopologyGraph(snap.nodes, snap.edges, snap.version);
+            return (k) => (g.has(k) ? g.componentOf(k) : null);
+          },
+          managers: (keys, f, t) => managersOf(this.o.pool, this.o.clusterId, [...keys], new Date(f), new Date(t)),
+        },
+        async () => ({
+          targets: await read(RETIRE_QUERIES.targets),
+          plans: await changesInWindow(this.o.pool, this.o.clusterId, new Date(a - PLAN_LOOKBACK_MS), new Date(b)),
+        }),
+      );
       this.retireCache = { key, at: Date.now(), out };
       return out;
     } catch (e) {

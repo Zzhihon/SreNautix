@@ -2,7 +2,10 @@ import type { Alert, ChangeEvent, TopologyEdge, TopologyNode } from '@srenautix/
 import { computeIncidents, DEFAULT_RCA_PARAMS, TopologyGraph } from '@srenautix/core';
 import { startPrometheus, type FixtureMetricSeries, type TsdbInstance } from '@srenautix/integration-sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LiveDataSource } from '@srenautix/packs-sdk';
+import { sharePendingMetrics } from '../../src/stage-a/pending-metrics.js';
 import { changesTrack } from '../../src/changes/migrations.js';
+import { RETIRE_QUERIES } from '../../src/changes/retire.js';
 import { MetricsChanges } from '../../src/changes/metrics-changes.js';
 import { mergeChanges } from '../../src/changes/pending-sync.js';
 import { EvidenceSource } from '../../src/stage-a/packs.js';
@@ -133,18 +136,81 @@ afterAll(async () => {
   await db?.close();
 });
 
-const changes = () =>
+class CountedSource extends LiveDataSource {
+  readonly expressions: string[] = [];
+  get reads() {
+    return this.expressions.length;
+  }
+  override queryRange(req: Parameters<LiveDataSource['queryRange']>[0]) {
+    this.expressions.push(req.expr);
+    return super.queryRange(req);
+  }
+}
+
+const changes = (live?: CountedSource) =>
   new MetricsChanges({
     pool: db.server,
     topology: new TopologyStore(db.server),
     clusterId: C,
-    dataSource: (at) => source.dataSource(at),
+    dataSource: async (at) => live ?? source.dataSource(at),
     retirements: true,
     pendingSync: { enabled: true, lookbackMs: 72 * 3600_000 },
     groupWithinMs: 2 * MIN,
   });
 
+it('同一计划只合并在途的相同指标请求，独立返回结果并保留查询边界', async () => {
+  const live = new CountedSource({ metrics: await source.metrics(NOW) });
+  const plan = () => sharePendingMetrics(live, AbortSignal.timeout(10_000));
+  const ds = plan();
+  const window = { from: new Date(NOW - 60 * MIN).toISOString(), to: new Date(NOW).toISOString() };
+  const req = {
+    expr: 'up',
+    dialect: 'promql' as const,
+    window,
+    clock_window: { ...window, from: new Date(T0).toISOString() },
+    step_seconds: 60,
+    timeout_ms: 5000,
+    max_series: 200,
+  };
+  const [first, second, limited] = await Promise.all([
+    ds.queryRange(req),
+    ds.queryRange({ ...req }),
+    ds.queryRange({ ...req, max_series: 1 }),
+    plan().queryRange(req),
+  ]);
+  expect(live.reads).toBe(3);
+  expect(first.series.length).toBeGreaterThan(1);
+  expect(second).toEqual(first);
+  expect(second.series[0]!.values).not.toBe(first.series[0]!.values);
+  expect(limited.truncated).toBe(true);
+  await ds.queryRange(req);
+  expect(live.reads).toBe(4);
+  const abort = new AbortController();
+  const short = sharePendingMetrics(live, abort.signal);
+  const invalid = { ...req, clock_window: { from: window.to, to: window.to } };
+  const both = [short.queryRange(invalid), short.queryRange(invalid)];
+  abort.abort();
+  expect((await Promise.allSettled(both)).map((x) => x.status)).toEqual(['rejected', 'rejected']);
+  expect(live.reads).toBe(5);
+  await expect(ds.queryRange(invalid)).rejects.toThrow();
+  expect(live.reads).toBe(6);
+});
+
 describe('server 从指标推导的变更（ADR 0161）', () => {
+  it('没有退役时只读副本数，空结果可缓存，窗口变化后仍能关联抓取目标', async () => {
+    const live = new CountedSource({ metrics: await source.metrics(NOW) });
+    const reader = changes(live);
+    const start = new Date(NOW - 120 * MIN);
+    const early = new Date(NOW - 60 * MIN);
+    expect(await reader.retirements(start, early)).toEqual([]);
+    expect(await reader.retirements(start, early)).toEqual([]);
+    expect(live.expressions).toHaveLength(3);
+    expect(live.expressions).not.toContain(RETIRE_QUERIES.targets);
+    const out = await reader.retirements(start, new Date(NOW));
+    expect(out.find((x) => x.targets.includes(STS))?.scrape_jobs).toEqual(['store']);
+    expect(live.expressions.filter((q) => q === RETIRE_QUERIES.targets)).toHaveLength(1);
+  });
+
   it('删除与缩到 0 的工作负载是退役：带上失去目标的抓取 job、管理应用与计划依据', async () => {
     const out = await changes().retirements(new Date(NOW - 120 * MIN), new Date(NOW));
     const store = out.find((c) => c.targets.includes(STS))!;
