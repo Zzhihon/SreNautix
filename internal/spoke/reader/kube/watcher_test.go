@@ -705,12 +705,37 @@ func TestWatcherBuildsTopologyFromLiveCluster(t *testing.T) {
 		t.Fatalf("network policy edge: %+v", e)
 	}
 
-	// ConfigMap 不再引用 search：派生的配置引用边被撤回
-	cm, err := cs.CoreV1().ConfigMaps("app").Get(c, "app-config", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 列表取得 Pod 后只有状态变化，仍须用新配置重算依赖，不能因缓存指针变化跳过。
+	listed := must(w.pods.Pods("app").Get("api-1"))
+	status := listed.DeepCopy()
+	status.Status.Message = "updated"
+	updated := must(cs.CoreV1().Pods("app").UpdateStatus(c, status, metav1.UpdateOptions{}))
+	cm := must(cs.CoreV1().ConfigMaps("app").Get(c, "app-config", metav1.GetOptions{}))
 	cm.Data = map[string]string{"mode": "fast"}
+	cm = must(cs.CoreV1().ConfigMaps("app").Update(c, cm, metav1.UpdateOptions{}))
+	testenv.Eventually(t, 10*time.Second, func() error {
+		p, ok := w.ConfigMap("app", "app-config")
+		current, err := w.pods.Pods("app").Get("api-1")
+		if !ok || p.ResourceVersion != cm.ResourceVersion || err != nil || current.ResourceVersion != updated.ResourceVersion {
+			return fmt.Errorf("waiting for pod and configmap updates")
+		}
+		return nil
+	})
+	w.recomputeOne(w.podSource, listed, false)
+	if rep.hasEdge("Deployment:app/api|references|Service:app/search") {
+		t.Fatal("status update lost configmap recompute")
+	}
+
+	// 恢复引用后，仍须由 ConfigMap 更新自动触发重算。
+	cm.Data["upstream"] = "http://search.app.svc.cluster.local:9200/_bulk"
+	cm = must(cs.CoreV1().ConfigMaps("app").Update(c, cm, metav1.UpdateOptions{}))
+	testenv.Eventually(t, 10*time.Second, func() error {
+		if !rep.hasEdge("Deployment:app/api|references|Service:app/search") {
+			return fmt.Errorf("config ref edge not restored")
+		}
+		return nil
+	})
+	delete(cm.Data, "upstream")
 	must(cs.CoreV1().ConfigMaps("app").Update(c, cm, metav1.UpdateOptions{}))
 	testenv.Eventually(t, 10*time.Second, func() error {
 		if rep.hasEdge("Deployment:app/api|references|Service:app/search") {
@@ -718,6 +743,27 @@ func TestWatcherBuildsTopologyFromLiveCluster(t *testing.T) {
 		}
 		return nil
 	})
+
+	// 列表重算晚于更新或删除时，过期快照不能覆盖新标签或恢复旧边。
+	oldPod, err := w.pods.Pods("app").Get("api-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed := oldPod.DeepCopy()
+	changed.Labels["revision"] = "latest"
+	must(cs.CoreV1().Pods("app").Update(c, changed, metav1.UpdateOptions{}))
+	testenv.Eventually(t, 10*time.Second, func() error {
+		n, _ := rep.node("Pod:app/api-1")
+		if n.Labels["revision"] != "latest" {
+			return fmt.Errorf("new pod label missing")
+		}
+		return nil
+	})
+	w.recomputeOne(w.podSource, oldPod, false)
+	if n, _ := rep.node("Pod:app/api-1"); n.Labels["revision"] != "latest" {
+		t.Fatal("stale recompute overwrote pod update")
+	}
 
 	// 删除 Pod：节点与它贡献的边被删除，墓碑可按 IP 和键解析
 	if err := cs.CoreV1().Pods("app").Delete(c, "api-1", metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}); err != nil {
@@ -729,6 +775,10 @@ func TestWatcherBuildsTopologyFromLiveCluster(t *testing.T) {
 		}
 		return nil
 	})
+	w.recomputeOne(w.podSource, oldPod, false)
+	if rep.hasEdge("Pod:app/api-1|runs_on|Node:n1") {
+		t.Fatal("stale recompute restored deleted pod edge")
+	}
 	ts, ok := w.Tombstones().ByPodIP("10.0.0.7", time.Time{})
 	if !ok || ts.Node.Key != "Pod:app/api-1" || ts.NodeName != "n1" || ts.RootOwner != "Deployment:app/api" {
 		t.Fatalf("tombstone by ip: %+v %v", ts, ok)
@@ -839,7 +889,8 @@ func TestWatcherPDBProtects(t *testing.T) {
 		return nil
 	})
 
-	// 删除 PDB
+	// 删除前取得的重算列表不能在删除完成后恢复保护关系。
+	listedPDB := must(cs.PolicyV1().PodDisruptionBudgets("shop").Get(c, "data", metav1.GetOptions{}))
 	if err := cs.PolicyV1().PodDisruptionBudgets("shop").Delete(c, "data", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -849,4 +900,8 @@ func TestWatcherPDBProtects(t *testing.T) {
 		}
 		return nil
 	})
+	w.recomputeOne(w.pdbSource, listedPDB, false)
+	if _, ok := rep.node(pdbKey); ok || rep.hasEdge(toPG) || rep.hasEdge(toCache) {
+		t.Fatal("stale recompute restored deleted PDB")
+	}
 }

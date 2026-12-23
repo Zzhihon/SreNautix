@@ -27,11 +27,9 @@ type CRDSource struct {
 }
 
 type crdInformer struct {
-	cancel   context.CancelFunc
-	informer cache.SharedIndexInformer
-	kind     string
-	// derived 不为 nil 时对象的贡献依赖 Pod 与命名空间，与 NetworkPolicy 一起重算
-	derived topology.LookupRecognizer
+	typed
+	cancel  context.CancelFunc
+	derived bool
 }
 
 type crdWatcher struct {
@@ -104,7 +102,7 @@ func (c *crdWatcher) start(ctx context.Context, r topology.Recognizer, name stri
 	kind := topology.KindName(gvr.Group, r.Kind())
 	inf := dynamicinformer.NewFilteredDynamicInformer(c.src.Dynamic, gvr, metav1.NamespaceAll, 0, cache.Indexers{}, nil).Informer()
 	derived, _ := r.(topology.LookupRecognizer)
-	t := typed{name: name, kind: kind, informer: inf, extract: func(o any) topology.Contribution {
+	t := typed{guard: &sourceGuard{}, name: name, kind: kind, informer: inf, extract: func(o any) topology.Contribution {
 		if derived != nil {
 			return derived.ExtractWith(c.w, o.(*unstructured.Unstructured))
 		}
@@ -117,18 +115,25 @@ func (c *crdWatcher) start(ctx context.Context, r topology.Recognizer, name stri
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
-	c.running[gvr] = &crdInformer{cancel: cancel, informer: inf, kind: kind, derived: derived}
+	c.running[gvr] = &crdInformer{typed: t, cancel: cancel, derived: derived != nil}
 	c.mu.Unlock()
 	go inf.Run(cctx.Done())
 	go func() {
 		if cache.WaitForCacheSync(cctx.Done(), inf.HasSynced) {
-			c.w.fresh.markSynced(name)
+			t.guard.Lock()
+			defer t.guard.Unlock()
+			if !t.guard.stopped {
+				c.w.fresh.markSynced(name)
+			}
 		}
 	}()
 }
 
 func (c *crdWatcher) stop(gvr schema.GroupVersionResource, name string, cur *crdInformer) {
 	cur.cancel()
+	cur.guard.Lock()
+	cur.guard.stopped = true
+	cur.guard.Unlock()
 	now := c.w.clock.Now()
 	for _, o := range cur.informer.GetStore().List() {
 		id, err := contributorID(cur.kind, o.(*unstructured.Unstructured))
@@ -151,20 +156,13 @@ func (c *crdWatcher) recompute(initial bool) {
 	c.mu.Lock()
 	running := make([]*crdInformer, 0, len(c.running))
 	for _, r := range c.running {
-		if r.derived != nil {
+		if r.derived {
 			running = append(running, r)
 		}
 	}
 	c.mu.Unlock()
 	for _, r := range running {
-		for _, o := range r.informer.GetStore().List() {
-			u := o.(*unstructured.Unstructured)
-			at := c.w.clock.Now()
-			if initial {
-				at = u.GetCreationTimestamp().UTC()
-			}
-			c.w.contribute(r.kind, r.kind, u, func() topology.Contribution { return r.derived.ExtractWith(c.w, u) }, at)
-		}
+		c.w.recomputeSource(r.typed, initial)
 	}
 }
 
