@@ -252,8 +252,17 @@ export function objectHealth(objects: readonly K8sObject[], firstSeen: FirstSeen
         const ready = num(o.status?.readyReplicas);
         const cur = o.status?.currentRevision as string | undefined;
         const upd = o.status?.updateRevision as string | undefined;
-        const strategy = (o.spec?.updateStrategy as { type?: string } | undefined)?.type;
-        const revisionBehind = strategy !== 'OnDelete' && cur !== undefined && upd !== undefined && cur !== upd;
+        const strategy = o.spec?.updateStrategy as
+          { type?: string; rollingUpdate?: { partition?: number } } | undefined;
+        // partition 大于 0 时序号小于 partition 的副本按设计留在旧版本（分批发布的观察期），
+        // 只看已更新副本是否达到 replicas - partition。与 reader 的 revisionBehind 相同。
+        const partition = num(strategy?.rollingUpdate?.partition);
+        const revisionBehind =
+          strategy?.type !== 'OnDelete' &&
+          cur !== undefined &&
+          upd !== undefined &&
+          cur !== upd &&
+          (partition <= 0 || num(o.status?.updatedReplicas) < Math.max(replicas - partition, 0));
         if (replicas > 0 && (ready < replicas || revisionBehind)) {
           out.push({
             ...b,

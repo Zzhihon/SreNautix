@@ -218,6 +218,7 @@ func TestScanUnhealthyObjects(t *testing.T) {
 
 type fakePDBSource struct {
 	pdbs []*policyv1.PodDisruptionBudget
+	stss []*appsv1.StatefulSet
 }
 
 func (f fakePDBSource) ControllerOf(string, string, string) (topology.OwnerRef, bool) {
@@ -235,7 +236,7 @@ func (f fakePDBSource) NamespaceLabels(string) (map[string]string, bool) { retur
 func (f fakePDBSource) Pods(string, k8slabels.Selector) []*corev1.Pod    { return nil }
 func (f fakePDBSource) ListPods() []*corev1.Pod                          { return nil }
 func (f fakePDBSource) ListDeployments() []*appsv1.Deployment            { return nil }
-func (f fakePDBSource) ListStatefulSets() []*appsv1.StatefulSet          { return nil }
+func (f fakePDBSource) ListStatefulSets() []*appsv1.StatefulSet          { return f.stss }
 func (f fakePDBSource) ListDaemonSets() []*appsv1.DaemonSet              { return nil }
 func (f fakePDBSource) ListJobs() []*batchv1.Job                         { return nil }
 func (f fakePDBSource) ListPDBs() []*policyv1.PodDisruptionBudget        { return f.pdbs }
@@ -283,5 +284,46 @@ func TestScanPDBSingleReplica(t *testing.T) {
 		*objs[1].Details.ExpectedPods != 1 || *objs[1].Details.CurrentHealthy != 0 || *objs[1].Details.DesiredHealthy != 1 ||
 		!objs[1].Since.Equal(t0.Time) {
 		t.Fatalf("unexpected single-unhealthy object: %+v (%+v)", objs[1], objs[1].Details)
+	}
+}
+
+// 分批发布用 partition 把序号小于 partition 的副本留在旧版本：新版本副本达到 replicas - partition 时不报 rollout_stalled；
+// 没达到、或去掉 partition 后旧副本还没替换完，照常上报。
+func TestScanStatefulSetPartition(t *testing.T) {
+	t0 := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	mk := func(name string, partition *int32, updated, ready int32) *appsv1.StatefulSet {
+		st := &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name},
+			Spec: appsv1.StatefulSetSpec{Replicas: ptr.To[int32](7), UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+				Type: appsv1.RollingUpdateStatefulSetStrategyType}},
+			Status: appsv1.StatefulSetStatus{Replicas: 7, ReadyReplicas: ready, UpdatedReplicas: updated,
+				CurrentRevision: name + "-1", UpdateRevision: name + "-2"},
+		}
+		if partition != nil {
+			st.Spec.UpdateStrategy.RollingUpdate = &appsv1.RollingUpdateStatefulSetStrategy{Partition: partition}
+		}
+		return st
+	}
+	src := fakePDBSource{stss: []*appsv1.StatefulSet{
+		mk("canary-held", ptr.To[int32](5), 2, 7),
+		mk("canary-behind", ptr.To[int32](5), 1, 7),
+		mk("replacing", ptr.To[int32](0), 4, 7),
+		mk("no-partition", nil, 4, 7),
+		mk("over-partition", ptr.To[int32](9), 0, 7),
+	}}
+	objs, complete := health.NewScanner().Scan(src, t0)
+	if !complete {
+		t.Fatal("scan not complete")
+	}
+	var got []string
+	for _, o := range objs {
+		if o.State != health.RolloutStalled {
+			t.Fatalf("unexpected state: %+v", o)
+		}
+		got = append(got, o.Key)
+	}
+	want := []string{"StatefulSet:shop/canary-behind", "StatefulSet:shop/no-partition", "StatefulSet:shop/replacing"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("rollout_stalled keys = %v, want %v", got, want)
 	}
 }

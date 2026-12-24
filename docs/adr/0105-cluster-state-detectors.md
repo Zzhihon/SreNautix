@@ -1,5 +1,7 @@
 # 0105 集群状态检测器：对象状态由 reader 或 informer 上报，server 按阈值合成告警
 
+状态：部分取代（见 0216）。StatefulSet 的 revision 判定由 ADR 0216 修改，其余条目仍有效。
+
 ## 背景
 
 告警规则只覆盖写过规则的问题。2026-10-20 的发布事故里，Pod 卡在等待迁移的 initContainer、rollout 停滞、PDB 阻塞驱逐在 CCHP 都有对应的规则，但在别的集群上这些规则未必存在。用户决定：检测器覆盖全部命名空间、只读、复用 reader 的 informer，发现的问题与告警一样进入事件。

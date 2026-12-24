@@ -284,10 +284,27 @@ func (s *scan) statefulSet(st *appsv1.StatefulSet) {
 	}
 	want := replicas(st.Spec.Replicas)
 	rolling := st.Spec.UpdateStrategy.Type != appsv1.OnDeleteStatefulSetStrategyType
-	if (rolling && st.Status.UpdateRevision != "" && st.Status.CurrentRevision != st.Status.UpdateRevision) || st.Status.ReadyReplicas < want {
+	if (rolling && revisionBehind(st, want)) || st.Status.ReadyReplicas < want {
 		s.add("StatefulSet", st, RolloutStalled, s.since(RolloutStalled, string(st.UID)), "", "", nil, nil,
 			&Details{Desired: i32(want), Updated: i32(st.Status.UpdatedReplicas), Ready: i32(st.Status.ReadyReplicas), Available: i32(st.Status.AvailableReplicas)})
 	}
+}
+
+// revisionBehind 判断滚动更新还没有覆盖该覆盖的副本。partition 大于 0 时只更新序号不小于 partition 的副本，
+// 其余副本按设计留在旧版本（分批发布的观察期），currentRevision 会一直不等于 updateRevision；
+// 此时只看已更新副本是否达到 replicas - partition。
+func revisionBehind(st *appsv1.StatefulSet, want int32) bool {
+	if st.Status.UpdateRevision == "" || st.Status.CurrentRevision == st.Status.UpdateRevision {
+		return false
+	}
+	var partition int32
+	if ru := st.Spec.UpdateStrategy.RollingUpdate; ru != nil && ru.Partition != nil {
+		partition = *ru.Partition
+	}
+	if partition <= 0 {
+		return true
+	}
+	return st.Status.UpdatedReplicas < max(want-partition, 0)
 }
 
 func (s *scan) daemonSet(ds *appsv1.DaemonSet) {
