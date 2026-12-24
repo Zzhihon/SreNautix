@@ -157,6 +157,32 @@ describe('对象健康判定', () => {
     expect(hs.find((h) => h.state === 'pdb_blocking')?.targets).toEqual(['Deployment:shop/api']);
   });
 
+  it('StatefulSet 分批发布：partition 留下的旧版本副本不算发布停滞', () => {
+    const sts = (name: string, partition: number | undefined, updatedReplicas: number): K8sObject => ({
+      ...meta('StatefulSet', name),
+      spec: {
+        replicas: 7,
+        updateStrategy: {
+          type: 'RollingUpdate',
+          ...(partition === undefined ? {} : { rollingUpdate: { partition } }),
+        },
+      },
+      status: { readyReplicas: 7, updatedReplicas, currentRevision: `${name}-1`, updateRevision: `${name}-2` },
+    });
+    const objs = [
+      sts('canary-held', 5, 2),
+      sts('canary-behind', 5, 1),
+      sts('replacing', 0, 4),
+      sts('no-partition', undefined, 4),
+      sts('over-partition', 9, 0),
+    ];
+    expect(objectHealth(objs, new FirstSeen(), NOW).map((h) => [h.key, h.state])).toEqual([
+      ['StatefulSet:shop/canary-behind', 'rollout_stalled'],
+      ['StatefulSet:shop/no-partition', 'rollout_stalled'],
+      ['StatefulSet:shop/replacing', 'rollout_stalled'],
+    ]);
+  });
+
   it('PDB 阻塞驱逐：跳过健康的单副本保护型 PDB，保留单副本不健康与多副本阻塞', () => {
     const pdb = (
       name: string,
