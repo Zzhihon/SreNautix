@@ -9,7 +9,7 @@ import { TelegramAdapter } from '../channels/telegram/adapter.js';
 import { TelegramClient } from '../channels/telegram/client.js';
 import { TelegramUpdates } from '../channels/telegram/updates.js';
 import { parseDuration, readSecretFile } from '../kernel/files.js';
-import type { NotifyConfig } from './config.js';
+import { DEFAULT_P0_WAKEUP, type NotifyConfig, type P0WakeupConfig } from './config.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import type { ChannelAdapter } from './channel.js';
@@ -18,14 +18,22 @@ import { Interactions } from './interactions.js';
 import { Kicker } from './kicker.js';
 import type { DesiredIncidentMessage, MessageSource, NotifyActions } from './ports.js';
 import { NotifyStore } from './store.js';
+import {
+  dispatchWebhook,
+  P0WakeupService,
+  PgWakeupStore,
+  resolveWakeupWebhooks,
+  type ResolvedWebhookTarget,
+} from './wakeup.js';
 
 export { notifyTrack } from './migrations.js';
 export { NotifyFatalError } from './engine.js';
+export { P0WakeupService } from './wakeup.js';
 export type * from './ports.js';
 
 export interface NotifyDeps {
   pool: pg.Pool;
-  config: NotifyConfig;
+  config: Omit<NotifyConfig, 'p0_wakeup'> & { p0_wakeup?: P0WakeupConfig };
   publicUrl: string;
   source: MessageSource;
   actions: NotifyActions;
@@ -54,6 +62,8 @@ export class NotifyService {
   readonly store: NotifyStore;
   readonly interactions: Interactions;
   readonly engine: NotifyEngine;
+  readonly wakeup: P0WakeupService | null = null;
+  private readonly wakeupWebhooks: readonly ResolvedWebhookTarget[];
   readonly telegram: {
     adapter: TelegramAdapter;
     updates: TelegramUpdates;
@@ -160,6 +170,21 @@ export class NotifyService {
         }),
       };
     }
+    const p0Wakeup = deps.config.p0_wakeup ?? DEFAULT_P0_WAKEUP;
+    this.wakeupWebhooks = p0Wakeup.webhooks.length ? resolveWakeupWebhooks(p0Wakeup.webhooks) : [];
+    if (p0Wakeup.enabled) {
+      this.wakeup = new P0WakeupService({
+        config: p0Wakeup,
+        store: new PgWakeupStore(deps.pool),
+        metrics: deps.metrics,
+        prefix: deps.config.prefix,
+        consoleUrl: deps.publicUrl,
+        telegram: tgAdapter ? { adapter: tgAdapter, limiter: this.engine.limiter('telegram') } : null,
+        webhooks: this.wakeupWebhooks,
+        now: this.now,
+      });
+      this.engine.setWakeup(this.wakeup);
+    }
   }
 
   registerRoutes(app: FastifyInstance): void {
@@ -245,5 +270,67 @@ export class NotifyService {
 
   backfill(): Promise<number> {
     return this.engine.backfill();
+  }
+
+  /**
+   * 发送即时紧急提醒（供 main watchdog 等安全防线使用）：
+   * 显式响铃发往已配置聊天渠道与外部 webhook，单个目标失败只记日志与指标，不抛错。
+   */
+  async sendUrgentNotice(n: {
+    title: string;
+    zh: string;
+    en: string;
+    url?: string | null;
+    channels: boolean;
+    webhooks: boolean;
+    meta?: { repo?: string; branch?: string; sha?: string };
+  }): Promise<void> {
+    if (n.channels && this.telegram) {
+      const limiter = this.engine.limiter('telegram');
+      for (const chat of this.telegram.adapter.chats) {
+        const slot = limiter.reserve(chat.chat, this.now());
+        if (!slot.ok) {
+          logger.warn('紧急提醒 Telegram 触发限流，跳过', { chat: chat.chat, title: n.title });
+          continue;
+        }
+        try {
+          await this.telegram.adapter.sendWakeup(chat, chat.language === 'en' ? n.en : n.zh, {
+            urlButton: n.url ? { label: chat.language === 'en' ? 'View commit' : '查看提交', url: n.url } : null,
+          });
+          this.deps.metrics.notifySent.inc({ channel: 'telegram', op: 'wakeup' });
+        } catch (e) {
+          logger.error('紧急提醒 Telegram 发送失败', {
+            chat: chat.chat,
+            title: n.title,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+    }
+    if (n.webhooks && this.wakeupWebhooks.length > 0) {
+      const ev = {
+        event: 'git_main_watchdog' as const,
+        title: n.title,
+        body: n.zh,
+        url: n.url ?? null,
+        severity: 'critical',
+        sent_at: new Date(this.now()).toISOString(),
+        language: 'zh' as const,
+        ...(n.meta ?? {}),
+      };
+      for (const w of this.wakeupWebhooks) {
+        try {
+          await dispatchWebhook(w, ev);
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'sent' });
+        } catch (e) {
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'failed' });
+          logger.error('紧急提醒 webhook 发送失败', {
+            webhook: w.name,
+            title: n.title,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+    }
   }
 }

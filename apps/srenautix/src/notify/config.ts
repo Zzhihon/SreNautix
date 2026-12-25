@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { alertMatcher, type AlertMatcher } from '../alerts/business-impact.js';
 import { duration, path, url } from '../kernel/config-schema.js';
-import { parseDuration } from '../kernel/files.js';
+import { ConfigError, parseDuration } from '../kernel/files.js';
 import type { ExternalRootSettings } from './external.js';
 
 const telegram = z
@@ -133,6 +133,81 @@ const feishu = z
   })
   .strict();
 
+export const WAKEUP_WEBHOOK_FORMATS = ['generic', 'bark', 'ntfy', 'feishu', 'dingtalk'] as const;
+export type WakeupWebhookFormat = (typeof WAKEUP_WEBHOOK_FORMATS)[number];
+
+const wakeupWebhook = z
+  .object({
+    name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/, 'webhook 名称只能包含小写字母、数字、连字符与下划线'),
+    // 二选一：直接填地址，或从挂载的 Secret 文件读取（含密钥的 webhook 地址放 Secret，不进 ConfigMap）
+    url: url.optional(),
+    url_file: path.optional(),
+    format: z.enum(WAKEUP_WEBHOOK_FORMATS).default('generic'),
+    bearer_token_file: path.optional(),
+    headers: z.record(z.string().min(1), z.string()).default({}),
+    timeout: duration.default('10s'),
+  })
+  .strict()
+  .refine((w) => Boolean(w.url) !== Boolean(w.url_file), {
+    message: 'webhook 需要且只能给出 url 或 url_file 之一',
+  });
+
+export type WakeupWebhookConfig = z.infer<typeof wakeupWebhook>;
+
+export const DEFAULT_P0_WAKEUP = {
+  enabled: false,
+  after: '5m',
+  max_repeats: 3,
+  telegram_ping: true,
+  webhooks: [] as WakeupWebhookConfig[],
+};
+
+/**
+ * P0 业务影响事件的升级唤醒（未认领且未恢复的 business_impact 事件）：
+ * 超过 after 后响铃回复 Telegram 原消息（disable_notification: false）和/或调用外部升级 webhook，
+ * 按 repeat_interval 冷却、最多 max_repeats 次，一旦认领或恢复立即停止。默认关闭。
+ */
+export const p0WakeupConfig = z
+  .object({
+    enabled: z.boolean().default(false),
+    after: duration.default('5m'),
+    repeat_interval: duration.optional(),
+    max_repeats: z.number().int().min(1).max(20).default(3),
+    telegram_ping: z.boolean().default(true),
+    webhooks: z.array(wakeupWebhook).default([]),
+  })
+  .strict();
+
+export type P0WakeupConfig = z.infer<typeof p0WakeupConfig>;
+
+/** 校验 notify.p0_wakeup 的跨字段约束 */
+export function validateP0WakeupConfig(w: P0WakeupConfig): void {
+  const afterMs = parseDuration('notify.p0_wakeup.after', w.after);
+  if (afterMs > 24 * 3_600_000) {
+    throw new ConfigError('notify.p0_wakeup.after 不能超过 24h');
+  }
+  const repeatMs = w.repeat_interval ? parseDuration('notify.p0_wakeup.repeat_interval', w.repeat_interval) : afterMs;
+  if (w.max_repeats > 1 && (repeatMs < 1_000 || repeatMs > 24 * 3_600_000)) {
+    throw new ConfigError(
+      'notify.p0_wakeup.repeat_interval（或未填时的 after）在 max_repeats > 1 时必须在 1s 与 24h 之间',
+    );
+  }
+  const seen = new Set<string>();
+  for (const h of w.webhooks) {
+    if (seen.has(h.name)) {
+      throw new ConfigError(`notify.p0_wakeup.webhooks 存在重复名称 ${h.name}`);
+    }
+    seen.add(h.name);
+    const timeoutMs = parseDuration(`notify.p0_wakeup.webhooks.${h.name}.timeout`, h.timeout);
+    if (timeoutMs < 1_000 || timeoutMs > 60_000) {
+      throw new ConfigError(`notify.p0_wakeup.webhooks.${h.name}.timeout 必须在 1s 与 60s 之间`);
+    }
+  }
+  if (w.enabled && !w.telegram_ping && w.webhooks.length === 0) {
+    throw new ConfigError('notify.p0_wakeup.enabled=true 需要开启 telegram_ping 或至少配置一个 webhooks');
+  }
+}
+
 /** server 配置的 notify 段 */
 export const notifyConfig = z
   .object({
@@ -149,6 +224,8 @@ export const notifyConfig = z
     // 业务影响（ADR 0150）、处置推导中业务受影响时不给 ignore（ADR 0163）与计划内退役判为 ignore 的前提（ADR 0167）
     // 都用它。为空时没有业务影响告警
     business_impact_alerts: z.array(alertMatcher).default([]),
+    // P0 业务影响事件升级唤醒（默认关闭）
+    p0_wakeup: p0WakeupConfig.default(DEFAULT_P0_WAKEUP),
   })
   .strict()
   .default({
@@ -158,5 +235,6 @@ export const notifyConfig = z
     resolved_retention: '6h',
     digest: { external_roots: EXTERNAL_ROOTS_DEFAULT },
     business_impact_alerts: [],
+    p0_wakeup: DEFAULT_P0_WAKEUP,
   });
 export type NotifyConfig = z.infer<typeof notifyConfig>;

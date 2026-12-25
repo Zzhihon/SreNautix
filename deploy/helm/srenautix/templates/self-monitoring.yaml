@@ -211,6 +211,40 @@ spec:
           annotations:
             summary: "gateway 发往 GitHub 的请求被白名单拦下（{{ "{{" }} $labels.reason {{ "}}" }}），请查看执行审计"
         {{- end }}
+        {{- if .Values.gitWatchdog.enabled }}
+        # server 独立 Git base 分支看门狗（不依赖 gateway）
+        - alert: SreNautixServerGitMainUnexpectedCommits
+          expr: max by (namespace, repo, branch) (srenautix_server_git_main_watchdog_unexpected_commits{ {{- $sel -}} }) > 0
+          labels:
+            severity: critical
+            {{- toYaml $labels | nindent 12 }}
+          annotations:
+            summary: "{{ "{{" }} $labels.repo {{ "}}" }}@{{ "{{" }} $labels.branch {{ "}}" }} 检测到非人工或越界提交"
+        - alert: SreNautixServerGitMainWatchdogStale
+          expr: time() - max by (namespace, repo, branch) (srenautix_server_git_main_watchdog_last_check_timestamp_seconds{ {{- $sel -}} }) > {{ mul 3 (include "srenautix.durationSeconds" .Values.gitWatchdog.interval | int) }}
+          for: 5m
+          labels:
+            severity: warning
+            {{- toYaml $labels | nindent 12 }}
+          annotations:
+            summary: "{{ "{{" }} $labels.repo {{ "}}" }}@{{ "{{" }} $labels.branch {{ "}}" }} 的 server main watchdog 超过 3 个周期没有完成检查"
+        - alert: SreNautixServerGitMainWatchdogFailing
+          expr: sum by (namespace, repo, branch) (increase(srenautix_server_git_main_watchdog_failures_total{ {{- $sel -}} }[15m])) > 3
+          labels:
+            severity: warning
+            {{- toYaml $labels | nindent 12 }}
+          annotations:
+            summary: "{{ "{{" }} $labels.repo {{ "}}" }}@{{ "{{" }} $labels.branch {{ "}}" }} 的 server main watchdog 检查持续失败"
+        {{- end }}
+        {{- if .Values.notifyP0Wakeup.enabled }}
+        - alert: SreNautixNotifyP0WakeupFailing
+          expr: sum by (namespace, kind, target) (increase(srenautix_notify_p0_wakeup_total{outcome="failed", {{ $sel }}}[15m])) > 0
+          labels:
+            severity: warning
+            {{- toYaml $labels | nindent 12 }}
+          annotations:
+            summary: "P0 业务影响事件升级唤醒投递失败（{{ "{{" }} $labels.kind {{ "}}" }}/{{ "{{" }} $labels.target {{ "}}" }}）"
+        {{- end }}
 {{- end }}
 
 {{- if $sm.dashboard.enabled }}

@@ -1,0 +1,113 @@
+suite: server 独立 Git base 分支看门狗（gitWatchdog -> git_watchdog）
+templates:
+  - templates/role-resources.yaml
+  - templates/validate.yaml
+  - templates/self-monitoring.yaml
+values:
+  - ../ci/base/required.yaml
+release:
+  name: t
+  namespace: srenautix
+capabilities:
+  majorVersion: "1"
+  minorVersion: "34"
+tests:
+  - it: 默认关闭时不写入 git_watchdog
+    set:
+      profile: observe
+    template: templates/role-resources.yaml
+    documentSelector: {path: metadata.name, value: t-srenautix-server-config}
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^git_watchdog:'}
+
+  - it: 启用时把驼峰键与每机器人 allowedPaths 写成 server 配置的下划线键
+    set:
+      profile: observe
+      roles.server.githubApp: {existingSecret: gh-app, appId: "5379322", installationId: "173251307"}
+      gitWatchdog:
+        enabled: true
+        interval: 60s
+        lookback: 24h
+        appBot: srenautix[bot]
+        allowedBots: [dependabot[bot]]
+        notify: {channels: true, webhooks: false}
+        repositories:
+          - repo: CCH-HQ/cchp-k8s-ops
+            branch: main
+            requirePr: true
+            allowedBots:
+              - login: cchp-release-writer[bot]
+                allowedPaths: [apps/cchp/prod/release.json]
+    template: templates/role-resources.yaml
+    documentSelector: {path: metadata.name, value: t-srenautix-server-config}
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: '(?m)^git_watchdog:\n  allowed_bots:\n  - dependabot\[bot\]\n  app_bot: srenautix\[bot\]\n  enabled: true\n  interval: 60s\n  lookback: 24h\n  notify:\n    channels: true\n    webhooks: false\n  repositories:\n  - allowed_bots:\n    - allowed_paths:\n      - apps/cchp/prod/release\.json\n      login: cchp-release-writer\[bot\]\n    branch: main\n    repo: CCH-HQ/cchp-k8s-ops\n    require_pr: true$'
+
+  - it: 启用时缺少 roles.server.githubApp.existingSecret 校验失败
+    set:
+      profile: observe
+      gitWatchdog:
+        enabled: true
+        repositories:
+          - repo: CCH-HQ/cchp-k8s-ops
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 需要 roles.server.githubApp.existingSecret}
+
+  - it: 启用时未配置仓库校验失败
+    set:
+      profile: observe
+      roles.server.githubApp: {existingSecret: gh-app, appId: "1", installationId: "2"}
+      gitWatchdog:
+        enabled: true
+        repositories: []
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 至少需要配置一个 gitWatchdog.repositories}
+
+  - it: allowedBots 不能豁免 appBot
+    set:
+      profile: observe
+      roles.server.githubApp: {existingSecret: gh-app, appId: "1", installationId: "2"}
+      gitWatchdog:
+        enabled: true
+        appBot: srenautix[bot]
+        repositories:
+          - repo: CCH-HQ/cchp-k8s-ops
+            allowedBots:
+              - login: srenautix[bot]
+                allowedPaths: [apps/cchp/prod/release.json]
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 不能豁免自身的 appBot}
+
+  - it: 开启自身监控时渲染三条 server main watchdog 告警规则
+    set:
+      profile: observe
+      roles.server.githubApp: {existingSecret: gh-app, appId: "1", installationId: "2"}
+      gitWatchdog:
+        enabled: true
+        interval: 60s
+        repositories:
+          - repo: CCH-HQ/cchp-k8s-ops
+      selfMonitoring:
+        prometheusRule: {enabled: true}
+        receiver: platform-oncall
+        routeLabels: {team: platform}
+    template: templates/self-monitoring.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    asserts:
+      - contains:
+          path: spec.groups[0].rules
+          content: {alert: SreNautixServerGitMainUnexpectedCommits}
+          any: true
+      - contains:
+          path: spec.groups[0].rules
+          content: {alert: SreNautixServerGitMainWatchdogStale}
+          any: true
+      - contains:
+          path: spec.groups[0].rules
+          content: {alert: SreNautixServerGitMainWatchdogFailing}
+          any: true

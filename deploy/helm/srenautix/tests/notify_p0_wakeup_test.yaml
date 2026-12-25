@@ -1,0 +1,85 @@
+suite: P0 业务影响事件升级唤醒（notifyP0Wakeup -> notify.p0_wakeup）
+templates:
+  - templates/role-resources.yaml
+  - templates/validate.yaml
+  - templates/self-monitoring.yaml
+values:
+  - ../ci/base/required.yaml
+release:
+  name: t
+  namespace: srenautix
+capabilities:
+  majorVersion: "1"
+  minorVersion: "34"
+tests:
+  - it: 默认关闭时不写入 p0_wakeup
+    set:
+      profile: observe
+    template: templates/role-resources.yaml
+    documentSelector: {path: metadata.name, value: t-srenautix-server-config}
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: '(?m)^  p0_wakeup:'}
+
+  - it: 启用时把驼峰键写成 server 配置的 notify.p0_wakeup
+    set:
+      profile: observe
+      notifyP0Wakeup:
+        enabled: true
+        after: 5m
+        repeatInterval: 10m
+        maxRepeats: 4
+        telegramPing: true
+        webhooks:
+          - name: bark-oncall
+            urlFile: /etc/srenautix/secrets/channels/bark-url
+            format: bark
+            bearerTokenFile: /etc/srenautix/secrets/channels/bark-token
+            timeout: 8s
+    template: templates/role-resources.yaml
+    documentSelector: {path: metadata.name, value: t-srenautix-server-config}
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: '(?m)^  p0_wakeup:\n    after: 5m\n    enabled: true\n    max_repeats: 4\n    repeat_interval: 10m\n    telegram_ping: true\n    webhooks:\n    - bearer_token_file: /etc/srenautix/secrets/channels/bark-token\n      format: bark\n      name: bark-oncall\n      timeout: 8s\n      url_file: /etc/srenautix/secrets/channels/bark-url$'
+
+  - it: 启用但关闭 telegramPing 且未配置 webhooks 时校验失败
+    set:
+      profile: observe
+      notifyP0Wakeup:
+        enabled: true
+        telegramPing: false
+        webhooks: []
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 需要开启 telegramPing 或至少配置一个 webhooks}
+
+  - it: webhook 同时设置 url 与 urlFile 时校验失败
+    set:
+      profile: observe
+      notifyP0Wakeup:
+        enabled: true
+        webhooks:
+          - name: dup
+            url: https://example.com/hook
+            urlFile: /etc/srenautix/secrets/channels/hook
+    template: templates/validate.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 需要且只能给出 url 或 urlFile 之一}
+
+  - it: 开启自身监控时渲染 P0 唤醒投递失败告警规则
+    set:
+      profile: observe
+      notifyP0Wakeup:
+        enabled: true
+        telegramPing: true
+      selfMonitoring:
+        prometheusRule: {enabled: true}
+        receiver: platform-oncall
+        routeLabels: {team: platform}
+    template: templates/self-monitoring.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    asserts:
+      - contains:
+          path: spec.groups[0].rules
+          content: {alert: SreNautixNotifyP0WakeupFailing}
+          any: true

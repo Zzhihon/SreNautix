@@ -36,6 +36,10 @@ export interface DesiredIncidentMessage {
    * 交给其他系统通知（ADR 0210）。都不推送新消息；已经有消息的事件照常编辑。省略或 null 时照常推送
    */
   withheld?: 'planned_retirement' | 'external_handoff' | null;
+  /** 事件当前是否有触发中的业务影响告警（命中 notify.business_impact_alerts，ADR 0166） */
+  businessImpact?: boolean;
+  /** 事件是否已被认领（ADR 0195）；已被认领时 P0 升级唤醒立即停止 */
+  claimed?: boolean;
 }
 
 /** 按钮作用的对象：kind 与 NotifyButton.kind 一致。 */
