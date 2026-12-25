@@ -28,15 +28,15 @@ tests:
         enabled: true
         interval: 60s
         lookback: 24h
-        appBot: srenautix[bot]
-        allowedBots: [dependabot[bot]]
+        appBot: 'srenautix[bot]'
+        allowedBots: ['dependabot[bot]']
         notify: {channels: true, webhooks: false}
         repositories:
           - repo: CCH-HQ/cchp-k8s-ops
             branch: main
             requirePr: true
             allowedBots:
-              - login: cchp-release-writer[bot]
+              - login: 'cchp-release-writer[bot]'
                 allowedPaths: [apps/cchp/prod/release.json]
     template: templates/role-resources.yaml
     documentSelector: {path: metadata.name, value: t-srenautix-server-config}
@@ -73,11 +73,11 @@ tests:
       roles.server.githubApp: {existingSecret: gh-app, appId: "1", installationId: "2"}
       gitWatchdog:
         enabled: true
-        appBot: srenautix[bot]
+        appBot: 'srenautix[bot]'
         repositories:
           - repo: CCH-HQ/cchp-k8s-ops
             allowedBots:
-              - login: srenautix[bot]
+              - login: 'srenautix[bot]'
                 allowedPaths: [apps/cchp/prod/release.json]
     template: templates/validate.yaml
     asserts:
