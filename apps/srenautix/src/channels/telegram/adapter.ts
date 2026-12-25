@@ -56,6 +56,28 @@ export class TelegramAdapter implements ChannelAdapter {
     return String(m.message_id);
   }
 
+  /** P0 升级唤醒或 main watchdog 即时告警：显式响铃（disable_notification: false），可选回复原事件消息。 */
+  async sendWakeup(
+    chat: ChatTarget,
+    text: string,
+    opts: { replyToExternalId?: string | null; urlButton?: { label: string; url: string } | null } = {},
+  ): Promise<string> {
+    const replyId = opts.replyToExternalId ? Number(opts.replyToExternalId) : NaN;
+    const m = await this.client.sendMessage({
+      chat_id: Number(chat.chat),
+      text,
+      link_preview_options: { is_disabled: true },
+      disable_notification: false,
+      ...(Number.isInteger(replyId) && replyId > 0
+        ? { reply_parameters: { message_id: replyId, allow_sending_without_reply: true } }
+        : {}),
+      ...(opts.urlButton
+        ? { reply_markup: { inline_keyboard: [[{ text: opts.urlButton.label, url: opts.urlButton.url }]] } }
+        : {}),
+    });
+    return String(m.message_id);
+  }
+
   /** 编辑时总是带上键盘：没有按钮时为空键盘，去掉旧按钮。 */
   async edit(chat: ChatTarget, externalId: string, payload: unknown): Promise<void> {
     const p = payload as TelegramPayload;

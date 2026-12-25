@@ -93,6 +93,7 @@ import { GitHubApp, RepoRoles } from '../github/app.js';
 import { ClosureTracker } from '../github/closures.js';
 import { CoverageIssues } from '../github/coverage-issues.js';
 import { IssueService, type IssueReport } from '../github/issues.js';
+import { formatWatchdogNotice, MainWatchdogService } from '../github/watchdog.js';
 import { TopologyOverrides } from '../topology/overrides.js';
 import { TopologyStore } from '../topology/store.js';
 import { TopologyTargets } from '../topology/targets.js';
@@ -118,6 +119,8 @@ export interface ServerHandle {
   proposals: ProposalService;
   /** 事件 issue（issues.enabled）；关闭时为 null */
   issues: IssueService | null;
+  /** 独立 Git base 分支看门狗（git_watchdog.enabled）；关闭时为 null */
+  watchdog: MainWatchdogService | null;
   /** 集群状态检测器（detectors.enabled）；关闭时为 null */
   detectors: DetectorService | null;
   leader: Leader;
@@ -1387,6 +1390,30 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
   );
 
   await notify.start(signal);
+  // server 独立的 Git base 分支看门狗：不依赖 gateway，独立周期循环在主实例上运行，signal 中止时干净停止
+  const watchdog =
+    c.git_watchdog.enabled && github
+      ? new MainWatchdogService({
+          github,
+          config: c.git_watchdog,
+          metrics,
+          onUnexpected:
+            c.git_watchdog.notify.channels || c.git_watchdog.notify.webhooks
+              ? (commit) =>
+                  notify.sendUrgentNotice({
+                    title: `[Main Watchdog] ${commit.repo}@${commit.branch} 异常提交 ${commit.sha.slice(0, 12)}`,
+                    zh: formatWatchdogNotice(commit, 'zh', c.notify.prefix),
+                    en: formatWatchdogNotice(commit, 'en', c.notify.prefix),
+                    url: commit.htmlUrl,
+                    channels: c.git_watchdog.notify.channels,
+                    webhooks: c.git_watchdog.notify.webhooks,
+                    meta: { repo: commit.repo, branch: commit.branch, sha: commit.sha },
+                  })
+              : undefined,
+          ...(o.now ? { now: o.now } : {}),
+        })
+      : null;
+  const watchdogLoop = watchdog ? watchdog.runLoop(signal, () => leader.isLeader()) : null;
   void leader
     .acquired()
     .then(() => pipeline.kick().catch((e: unknown) => logger.error('事件流水线失败', { error: e })));
@@ -1402,6 +1429,7 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
     ingest,
     proposals,
     issues,
+    watchdog,
     detectors,
     leader,
     apiUrl,
@@ -1409,6 +1437,9 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
       abort.abort();
       loops.stop();
       await notify.stop();
+      if (watchdogLoop) {
+        await Promise.allSettled([watchdogLoop]);
+      }
       await informer?.stop();
       await leader.stop();
       await app.close();

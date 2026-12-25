@@ -9,6 +9,7 @@ import {
   type ChannelAdapter,
   type ChatTarget,
   type DigestInput,
+  type Language,
   type PermanentReason,
   type Rendered,
 } from './channel.js';
@@ -19,6 +20,7 @@ import type { DesiredIncidentMessage, MessageSource } from './ports.js';
 import { ChannelLimiter } from './ratelimit.js';
 import { decideStorm, STORM_WINDOW_MS } from './storm.js';
 import type { DesiredRow, Lane, MessageRow, NotifyStore } from './store.js';
+import type { ChatMessageRef, P0WakeupService } from './wakeup.js';
 
 /** 渠道配置或凭据错误：继续运行没有意义，由进程退出暴露出来。 */
 export class NotifyFatalError extends Error {
@@ -42,6 +44,8 @@ export interface EngineOptions {
    * 停止写 notify_messages。没有给出时本实例始终写（单实例的测试与工具）
    */
   isLeader?: () => boolean;
+  /** 可选：P0 业务影响事件升级唤醒服务（关闭或未传入时不执行） */
+  wakeup?: P0WakeupService | null;
   now: () => number;
 }
 
@@ -75,6 +79,7 @@ export class NotifyEngine {
   private readonly direct = new Map<string, DirectSent>();
   /** 本进程是否已经重新渲染过旧渲染器产出的期望内容（启动后第一次同步时做一次） */
   private staleRendered = false;
+  private wakeup: P0WakeupService | null;
 
   constructor(
     private readonly store: NotifyStore,
@@ -84,6 +89,7 @@ export class NotifyEngine {
     private readonly metrics: ServerMetrics,
     private readonly opts: EngineOptions,
   ) {
+    this.wakeup = opts.wakeup ?? null;
     for (const a of adapters) {
       this.limiters.set(a.channel, new ChannelLimiter(a.limits, opts.now()));
       // 放弃的计数启动时导出 0：第一次放弃也能被 increase() 看到（SreNautixNotifyAbandoned）
@@ -105,6 +111,11 @@ export class NotifyEngine {
     return l;
   }
 
+  /** 绑定或替换 P0 唤醒服务（NotifyService 在构造完引擎并取得限速器后注入） */
+  setWakeup(wakeup: P0WakeupService | null): void {
+    this.wakeup = wakeup;
+  }
+
   async syncOnce(): Promise<void> {
     if (!this.leader()) {
       return;
@@ -115,21 +126,42 @@ export class NotifyEngine {
       await this.rerenderStale(now);
       this.staleRendered = true;
     }
-    const langs = new Set(this.adapters.flatMap((a) => a.chats.map((c) => c.language)));
-    const desired = new Map<string, DesiredIncidentMessage[]>();
+    const langs = new Set<Language>(this.adapters.flatMap((a) => a.chats.map((c) => c.language)));
+    if (this.wakeup?.enabled && langs.size === 0) {
+      langs.add(this.wakeup.defaultLanguage);
+    }
+    const desired = new Map<Language, DesiredIncidentMessage[]>();
     for (const l of langs) {
       desired.set(l, await this.source.desired(l));
     }
     await this.recordWithheld([...desired.values()].flat());
+    const telegramRefs = new Map<string, ChatMessageRef[]>();
     for (const a of this.adapters) {
       for (const chat of a.chats) {
         if (!this.leader()) {
           return;
         }
-        await this.syncChat(a, chat, desired.get(chat.language) ?? [], now);
+        const existing = await this.syncChat(a, chat, desired.get(chat.language) ?? [], now);
+        if (a.channel === 'telegram') {
+          for (const m of existing) {
+            if (!m.incidentId) {
+              continue;
+            }
+            const list = telegramRefs.get(m.incidentId) ?? [];
+            list.push({ chat: chat.chat, externalId: m.externalId, firstDeliveredAt: m.firstDeliveredAt });
+            telegramRefs.set(m.incidentId, list);
+          }
+        }
       }
     }
     await this.syncExternalDigest(now);
+    if (this.wakeup?.enabled && this.leader()) {
+      try {
+        await this.wakeup.evaluateOnce(desired, telegramRefs);
+      } catch (e) {
+        logger.error('P0 唤醒评估失败，不影响主通知投递', { error: e instanceof Error ? e.message : String(e) });
+      }
+    }
     for (const a of this.adapters) {
       this.metrics.notifyPending.set({ channel: a.channel }, await this.store.pendingCount(a.channel));
     }
@@ -253,7 +285,12 @@ export class NotifyEngine {
     }
   }
 
-  private async syncChat(a: ChannelAdapter, chat: ChatTarget, all: DesiredIncidentMessage[], now: Date): Promise<void> {
+  private async syncChat(
+    a: ChannelAdapter,
+    chat: ChatTarget,
+    all: DesiredIncidentMessage[],
+    now: Date,
+  ): Promise<MessageRow[]> {
     const existing = await this.store.messages(a.channel, chat.chat, 'incident');
     const byIncident = new Map(existing.map((m) => [m.incidentId as string, m]));
     // 外部上游的事件进入周期汇总（ADR 0147）或交给其他系统（ADR 0210），计划内退役的事件不推送（ADR 0167），都不单独
@@ -362,6 +399,7 @@ export class NotifyEngine {
       });
     }
     await this.store.upsertDesired(digests, now);
+    return existing;
   }
 
   private digestInput(st: { id: number; startedAt: Date }, members: DesiredIncidentMessage[]): DigestInput {

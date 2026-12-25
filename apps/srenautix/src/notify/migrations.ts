@@ -199,5 +199,24 @@ ALTER TABLE server.notify_messages ADD COLUMN final_edited_at timestamptz;
 ALTER TABLE server.notify_pending_replies ADD COLUMN reason_code text;
 `,
     },
+    {
+      version: 6,
+      name: 'p0 business-impact wakeup escalation state',
+      phase: 'expand',
+      // P0 业务影响事件升级唤醒状态：记录已唤醒次数、最近一次发送时刻与停止原因，重启不丢状态；只加表，N-1 版本照常运行
+      sql: `
+CREATE TABLE server.notify_p0_wakeups (
+  incident_id uuid PRIMARY KEY,
+  incident_version integer NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  last_sent_at timestamptz,
+  stopped_reason text,
+  stopped_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  CHECK ((stopped_reason IS NULL) = (stopped_at IS NULL))
+);
+`,
+    },
   ],
 };

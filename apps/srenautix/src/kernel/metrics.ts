@@ -78,6 +78,34 @@ export class ServerMetrics extends BaseMetrics {
     registers: [this.registry],
   });
 
+  readonly gitMainWatchdogUnexpectedTotal = new Counter({
+    name: 'srenautix_server_git_main_watchdog_unexpected_commits_total',
+    help: 'server 独立 main watchdog 发现的异常提交累计次数，按仓库、分支、主体类别（srenautix、other_bot、human）与原因',
+    labelNames: ['repo', 'branch', 'actor', 'reason'] as const,
+    registers: [this.registry],
+  });
+
+  readonly gitMainWatchdogUnexpected = new Gauge({
+    name: 'srenautix_server_git_main_watchdog_unexpected_commits',
+    help: 'server 独立 main watchdog 回看窗口内当前的异常提交数，按仓库与分支',
+    labelNames: ['repo', 'branch'] as const,
+    registers: [this.registry],
+  });
+
+  readonly gitMainWatchdogLastCheck = new Gauge({
+    name: 'srenautix_server_git_main_watchdog_last_check_timestamp_seconds',
+    help: 'server 独立 main watchdog 最近一次成功完成检查的时间戳（秒），按仓库与分支',
+    labelNames: ['repo', 'branch'] as const,
+    registers: [this.registry],
+  });
+
+  readonly gitMainWatchdogFailures = new Counter({
+    name: 'srenautix_server_git_main_watchdog_failures_total',
+    help: 'server 独立 main watchdog 检查失败次数（GitHub API 异常或网络不可达），按仓库与分支',
+    labelNames: ['repo', 'branch'] as const,
+    registers: [this.registry],
+  });
+
   readonly ingestLastReceived = new Gauge({
     name: 'srenautix_ingest_last_received_timestamp_seconds',
     help: '每个接入源最近一次收到有效载荷的时间',
@@ -357,6 +385,13 @@ export class ServerMetrics extends BaseMetrics {
     name: 'srenautix_notify_pending',
     help: '尚未呈现最新内容的消息数，按渠道',
     labelNames: ['channel'] as const,
+    registers: [this.registry],
+  });
+
+  readonly notifyP0Wakeup = new Counter({
+    name: 'srenautix_notify_p0_wakeup_total',
+    help: 'P0 业务影响事件升级唤醒的投递次数，按目标类型（telegram、webhook）、目标名与结果（sent、failed）',
+    labelNames: ['kind', 'target', 'outcome'] as const,
     registers: [this.registry],
   });
 

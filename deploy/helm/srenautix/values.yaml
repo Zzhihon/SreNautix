@@ -270,6 +270,36 @@ notifyDigest:
       # 组件沿依赖边这么多跳以内到达上游根因时也算相关；0 时不按拓扑判定
       topologyHops: 6
 
+# P0 业务影响事件升级唤醒（server 配置 notify.p0_wakeup）：未认领且未恢复的 business_impact 事件，
+# 超过 after 后响铃回复 Telegram 原消息（disable_notification: false）并可调用外部升级 webhook（Bark / ntfy / 飞书 / 钉钉 / 通用 JSON），
+# 按 repeatInterval 冷却、最多 maxRepeats 次，一旦认领或恢复立即停止。默认关闭，关闭时不写入 server 配置
+notifyP0Wakeup:
+  enabled: false
+  after: 5m
+  repeatInterval: ""
+  maxRepeats: 3
+  telegramPing: true
+  # 每项：{name, url | urlFile, format: generic|bark|ntfy|feishu|dingtalk, bearerTokenFile?, headers?, timeout?}
+  webhooks: []
+
+# server 独立 Git base 分支看门狗（server 配置 git_watchdog，不依赖 gateway，单集群研判模式即可运行）：
+# 按 interval（默认 60s）经 roles.server.githubApp 检查目标仓库的 base 分支，识别非人工、未放行机器人、
+# 超出 allowedPaths 路径范围的提交与绕过 PR 的直推，导出 srenautix_server_git_main_watchdog_* 指标并可即时告警。
+# 默认关闭，关闭时不写入 server 配置
+gitWatchdog:
+  enabled: false
+  interval: 60s
+  lookback: 24h
+  # 可选：SreNautix 自己的 GitHub App 机器人登录名（例如 srenautix[bot]），不能被 allowedBots 豁免
+  appBot: ""
+  # 全局放行机器人（字符串登录名或 {login, allowedPaths}）；优先在每个仓库下按最小权限单独声明
+  allowedBots: []
+  notify:
+    channels: true
+    webhooks: true
+  # 监控的仓库列表：每项 {repo: owner/name, branch: main, requirePr: false, allowedBots: [{login, allowedPaths}]}
+  repositories: []
+
 # 需要人跟进的事件在 GitHub 开 issue，并关联修复 PR（需要 roles.server.githubApp）；没有告警目录条目的告警每个开一个覆盖缺口
 # issue（标签另加 coverage，每小时上限与事件 issue 共用）。enabled 以外的键原样写入 server 配置的
 # issues（labels、title_prefix、max_per_hour、lookback、interval，见 apps/srenautix/src/config/server.ts）

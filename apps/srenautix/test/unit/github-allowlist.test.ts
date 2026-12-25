@@ -28,6 +28,7 @@ describe('GitHub 请求白名单', () => {
       ['GET', `${R}/contents?ref=abc`, undefined],
       ['GET', `${R}/commits?sha=main&path=x`, undefined],
       ['GET', `${R}/commits/0123456789abcdef0123456789abcdef01234567`, undefined],
+      ['GET', `${R}/commits/0123456789abcdef0123456789abcdef01234567/pulls`, undefined],
     ] as Array<[string, string, unknown]>) {
       expect(deniedRequest(m, p, b), `${m} ${p}`).toBeNull();
     }

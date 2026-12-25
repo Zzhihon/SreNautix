@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { clusterId, duration, path, url } from '../kernel/config-schema.js';
 import { changesConfig } from '../changes/config.js';
 import { detectorsConfig } from '../detectors/config.js';
-import { notifyConfig } from '../notify/config.js';
+import { gitWatchdogConfig, validateGitWatchdogConfig } from '../github/watchdog-config.js';
+import { notifyConfig, validateP0WakeupConfig } from '../notify/config.js';
 import { ConfigError, parseDuration } from '../kernel/files.js';
 import { DEFAULT_EXTERNAL_LABELS } from '@srenautix/core';
 import { DEFAULT_OPTIMIZATION, optimizationConfig } from '../optimize/config.js';
@@ -390,6 +391,8 @@ export const serverConfigSchema = z
         rejected_cooldown: '7d',
       }),
     github_app: githubApp.optional(),
+    // server 独立的 Git base 分支看门狗（不依赖 gateway，单集群研判模式即可运行）；默认关闭
+    git_watchdog: gitWatchdogConfig,
     // 主动优化（ADR 0146）；默认关闭
     optimization: optimizationConfig.default(DEFAULT_OPTIMIZATION),
     // 技能（ADR 0181）；默认没有启用任何技能
@@ -575,6 +578,7 @@ export function opsRepositories(c: ServerConfig): string[] {
     ...Object.values(c.remediation.repositories).map((r) => r.repo),
     ...c.changes.sources.map((s) => s.repo),
     ...(c.topology.override_pr ? [c.topology.override_pr.repo] : []),
+    ...(c.git_watchdog.enabled ? c.git_watchdog.repositories.map((r) => r.repo) : []),
   ];
 }
 export type IngestSourceConfig = z.infer<typeof ingestSource>;
@@ -675,6 +679,11 @@ export function parseServerConfig(raw: unknown): ServerConfig {
   if (grace > 120_000) {
     throw new ConfigError('notify.digest.external_roots.grace 必须在 0s 与 120s 之间');
   }
+  validateP0WakeupConfig(c.notify.p0_wakeup);
+  if (c.notify.p0_wakeup.enabled && c.notify.business_impact_alerts.length === 0) {
+    logger.warn('notify.p0_wakeup.enabled=true 但 notify.business_impact_alerts 为空，不会触发 P0 唤醒');
+  }
+  validateGitWatchdogConfig(c.git_watchdog, Boolean(c.github_app));
   const ids = c.ingest.sources.map((s) => s.id);
   if (new Set(ids).size !== ids.length) {
     throw new ConfigError('ingest.sources 的 id 不能重复');

@@ -118,6 +118,12 @@ export interface ChannelAdapter {
   renderExternalDigest(chat: ChatTarget, d: ExternalDigestView): Rendered;
   /** 发送一条新消息，返回渠道的消息 id。 */
   send(chat: ChatTarget, payload: unknown, silent: boolean, dedupKey: string): Promise<string>;
+  /** 可选：发送响铃唤醒或即时告警消息（例如 Telegram 的 reply + disable_notification: false）。 */
+  sendWakeup?(
+    chat: ChatTarget,
+    text: string,
+    opts?: { replyToExternalId?: string | null; urlButton?: { label: string; url: string } | null },
+  ): Promise<string>;
   edit(chat: ChatTarget, externalId: string, payload: unknown): Promise<void>;
   classify(err: unknown): DeliveryError;
   /**

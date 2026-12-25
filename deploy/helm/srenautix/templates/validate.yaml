@@ -79,11 +79,62 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if and (not $hasApp) (or (($scfg.topology | default dict).override_pr) $v.issues.enabled $v.changes.sources) }}
-{{- fail "拓扑覆盖 PR（topology.override_pr）、事件 issue（issues.enabled）与 GitHub 变更源（changes.sources）需要 roles.server.githubApp.existingSecret" }}
+{{- $gwCfg := $scfg.git_watchdog | default dict }}
+{{- if and (not $hasApp) (or (($scfg.topology | default dict).override_pr) $v.issues.enabled $v.changes.sources $v.gitWatchdog.enabled $gwCfg.enabled) }}
+{{- fail "拓扑覆盖 PR（topology.override_pr）、事件 issue（issues.enabled）、GitHub 变更源（changes.sources）与 gitWatchdog 需要 roles.server.githubApp.existingSecret" }}
 {{- end }}
 {{- if and $v.issues.enabled (not $v.issues.repo) }}
 {{- fail "issues.enabled=true 时必须设置 issues.repo（owner/name）" }}
+{{- end }}
+{{- with $v.gitWatchdog }}
+{{- if .enabled }}
+{{- if not .repositories }}
+{{- fail "gitWatchdog.enabled=true 时至少需要配置一个 gitWatchdog.repositories" }}
+{{- end }}
+{{- $wdInterval := include "srenautix.durationSeconds" .interval | int }}
+{{- if or (lt $wdInterval 1) (gt $wdInterval 3600) }}
+{{- fail "gitWatchdog.interval 必须在 1s–1h 之间" }}
+{{- end }}
+{{- $wdLookback := include "srenautix.durationSeconds" .lookback | int }}
+{{- if or (lt $wdLookback 60) (gt $wdLookback 604800) }}
+{{- fail "gitWatchdog.lookback 必须在 1m–168h 之间" }}
+{{- end }}
+{{- $appBotLower := lower (default "" .appBot) }}
+{{- range $b := (.allowedBots | default list) }}
+{{- $login := "" }}
+{{- if kindIs "string" $b }}{{- $login = $b }}{{- else }}{{- $login = default "" (index $b "login") }}{{- end }}
+{{- if and $appBotLower (eq (lower $login) $appBotLower) }}
+{{- fail (printf "gitWatchdog.allowedBots 不能豁免自身的 appBot（%s）" $.Values.gitWatchdog.appBot) }}
+{{- end }}
+{{- end }}
+{{- range $r := .repositories }}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" (toString $r.repo)) }}
+{{- fail (printf "gitWatchdog.repositories 中的 %q 不是 owner/name" $r.repo) }}
+{{- end }}
+{{- range $b := ($r.allowedBots | default list) }}
+{{- $login := "" }}
+{{- if kindIs "string" $b }}{{- $login = $b }}{{- else }}{{- $login = default "" (index $b "login") }}{{- end }}
+{{- if and $appBotLower (eq (lower $login) $appBotLower) }}
+{{- fail (printf "gitWatchdog.repositories(%s).allowedBots 不能豁免自身的 appBot（%s）" $r.repo $.Values.gitWatchdog.appBot) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with $v.notifyP0Wakeup }}
+{{- if .enabled }}
+{{- if and (not .telegramPing) (not .webhooks) }}
+{{- fail "notifyP0Wakeup.enabled=true 需要开启 telegramPing 或至少配置一个 webhooks" }}
+{{- end }}
+{{- range $w := (.webhooks | default list) }}
+{{- if not $w.name }}
+{{- fail "notifyP0Wakeup.webhooks 的每一项都必须设置 name" }}
+{{- end }}
+{{- if eq (empty $w.url) (empty $w.urlFile) }}
+{{- fail (printf "notifyP0Wakeup.webhooks.%s 需要且只能给出 url 或 urlFile 之一" $w.name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- /* SQL 审计表变更源（ADR 0151）：每一项要有 id、只读连接与口令所在的 Secret */}}

@@ -381,6 +381,9 @@ export class PgMessageSource implements MessageSource {
           : input,
       );
       const handoff = !!c?.external && !!this.external?.s.handoff;
+      const matchers = this.s.businessImpactAlerts ?? [];
+      const businessImpact =
+        matchers.length > 0 && input.alerts.some((a) => a.status === 'firing' && isBusinessImpact(a.labels, matchers));
       return {
         ...(c?.external && !c.impact.length && !handoff ? { digest: 'external' as const } : {}),
         // 全部告警由计划内的退役解释（ADR 0167），或外部上游交给其他系统通知（ADR 0210）：不推送新消息
@@ -401,6 +404,8 @@ export class PgMessageSource implements MessageSource {
         targets,
         language,
         timeZone: input.timeZone,
+        businessImpact,
+        claimed: input.claim !== null,
       };
     });
   }

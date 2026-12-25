@@ -1,0 +1,607 @@
+import type pg from 'pg';
+import { parseDuration, parseHttpUrl, readSecretFile } from '../kernel/files.js';
+import { logger } from '../kernel/log.js';
+import type { ServerMetrics } from '../kernel/metrics.js';
+import type { ChannelAdapter, Language } from './channel.js';
+import type { P0WakeupConfig, WakeupWebhookConfig, WakeupWebhookFormat } from './config.js';
+import type { DesiredIncidentMessage } from './ports.js';
+import type { ChannelLimiter } from './ratelimit.js';
+
+export interface WakeupStateRow {
+  incidentId: string;
+  incidentVersion: number;
+  attempts: number;
+  lastSentAt: Date | null;
+  stoppedReason: string | null;
+  stoppedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface WakeupStore {
+  get(incidentId: string): Promise<WakeupStateRow | null>;
+  ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow>;
+  recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void>;
+  markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void>;
+}
+
+interface DbWakeupRow {
+  incident_id: string;
+  incident_version: number;
+  attempts: number;
+  last_sent_at: Date | null;
+  stopped_reason: string | null;
+  stopped_at: Date | null;
+  created_at: Date;
+}
+
+const toRow = (r: DbWakeupRow): WakeupStateRow => ({
+  incidentId: r.incident_id,
+  incidentVersion: r.incident_version,
+  attempts: r.attempts,
+  lastSentAt: r.last_sent_at,
+  stoppedReason: r.stopped_reason,
+  stoppedAt: r.stopped_at,
+  createdAt: r.created_at,
+});
+
+/** PostgreSQL 实现的 P0 唤醒状态存储（server.notify_p0_wakeups） */
+export class PgWakeupStore implements WakeupStore {
+  constructor(private readonly pool: pg.Pool) {}
+
+  async get(incidentId: string): Promise<WakeupStateRow | null> {
+    const r = await this.pool.query<DbWakeupRow>(
+      `SELECT incident_id, incident_version, attempts, last_sent_at, stopped_reason, stopped_at, created_at
+         FROM server.notify_p0_wakeups WHERE incident_id = $1`,
+      [incidentId],
+    );
+    return r.rows[0] ? toRow(r.rows[0]) : null;
+  }
+
+  async ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow> {
+    const r = await this.pool.query<DbWakeupRow>(
+      `INSERT INTO server.notify_p0_wakeups (incident_id, incident_version, attempts, created_at, updated_at)
+       VALUES ($1, $2, 0, $3, $3)
+       ON CONFLICT (incident_id) DO UPDATE SET
+         incident_version = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                                 THEN excluded.incident_version ELSE server.notify_p0_wakeups.incident_version END,
+         attempts = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                         THEN 0 ELSE server.notify_p0_wakeups.attempts END,
+         last_sent_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                             THEN NULL ELSE server.notify_p0_wakeups.last_sent_at END,
+         stopped_reason = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                               THEN NULL ELSE server.notify_p0_wakeups.stopped_reason END,
+         stopped_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                           THEN NULL ELSE server.notify_p0_wakeups.stopped_at END,
+         created_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                           THEN excluded.created_at ELSE server.notify_p0_wakeups.created_at END,
+         updated_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
+                           THEN excluded.updated_at ELSE server.notify_p0_wakeups.updated_at END
+       RETURNING incident_id, incident_version, attempts, last_sent_at, stopped_reason, stopped_at, created_at`,
+      [incidentId, incidentVersion, now],
+    );
+    return toRow(r.rows[0]!);
+  }
+
+  async recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE server.notify_p0_wakeups
+          SET attempts = $3, last_sent_at = $4, updated_at = $4
+        WHERE incident_id = $1 AND incident_version = $2`,
+      [incidentId, incidentVersion, attempts, now],
+    );
+  }
+
+  async markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE server.notify_p0_wakeups
+          SET stopped_reason = $3, stopped_at = $4, updated_at = $4
+        WHERE incident_id = $1 AND incident_version = $2 AND stopped_reason IS NULL`,
+      [incidentId, incidentVersion, reason, now],
+    );
+  }
+}
+
+/** 内存实现的唤醒状态存储（用于单元测试） */
+export class MemoryWakeupStore implements WakeupStore {
+  private readonly rows = new Map<string, WakeupStateRow>();
+
+  async get(incidentId: string): Promise<WakeupStateRow | null> {
+    const r = this.rows.get(incidentId);
+    return r ? { ...r } : null;
+  }
+
+  async ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow> {
+    const prev = this.rows.get(incidentId);
+    if (prev && prev.incidentVersion >= incidentVersion) {
+      return { ...prev };
+    }
+    const fresh: WakeupStateRow = {
+      incidentId,
+      incidentVersion,
+      attempts: 0,
+      lastSentAt: null,
+      stoppedReason: null,
+      stoppedAt: null,
+      createdAt: now,
+    };
+    this.rows.set(incidentId, fresh);
+    return { ...fresh };
+  }
+
+  async recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void> {
+    const prev = this.rows.get(incidentId);
+    if (prev && prev.incidentVersion === incidentVersion) {
+      prev.attempts = attempts;
+      prev.lastSentAt = now;
+    }
+  }
+
+  async markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void> {
+    const prev = this.rows.get(incidentId);
+    if (prev && prev.incidentVersion === incidentVersion && prev.stoppedReason === null) {
+      prev.stoppedReason = reason;
+      prev.stoppedAt = now;
+    }
+  }
+}
+
+/** 已解析凭据的外部唤醒 webhook 目标 */
+export interface ResolvedWebhookTarget {
+  name: string;
+  url: string;
+  format: WakeupWebhookFormat;
+  bearerToken: string | null;
+  headers: Record<string, string>;
+  timeoutMs: number;
+}
+
+/** 启动时从配置与 Secret 文件解析全部外部 webhook 目标（缺失文件在启动期立即暴露） */
+export function resolveWakeupWebhooks(configs: readonly WakeupWebhookConfig[]): ResolvedWebhookTarget[] {
+  return configs.map((w) => {
+    const rawUrl = w.url_file ? readSecretFile(`notify.p0_wakeup.webhooks.${w.name}.url_file`, w.url_file) : w.url!;
+    const resolvedUrl = parseHttpUrl(`notify.p0_wakeup.webhooks.${w.name}`, rawUrl);
+    const bearerToken = w.bearer_token_file
+      ? readSecretFile(`notify.p0_wakeup.webhooks.${w.name}.bearer_token_file`, w.bearer_token_file)
+      : null;
+    return {
+      name: w.name,
+      url: resolvedUrl,
+      format: w.format,
+      bearerToken,
+      headers: { ...w.headers },
+      timeoutMs: parseDuration(`notify.p0_wakeup.webhooks.${w.name}.timeout`, w.timeout),
+    };
+  });
+}
+
+export interface WakeupWebhookEvent {
+  event: 'p0_wakeup' | 'git_main_watchdog';
+  title: string;
+  body: string;
+  url: string | null;
+  severity: string;
+  sent_at: string;
+  language: Language;
+  incident_id?: string;
+  incident_label?: string;
+  cluster_id?: string;
+  state?: string;
+  attempt?: number;
+  max_repeats?: number;
+  first_firing_at?: string;
+  repo?: string;
+  branch?: string;
+  sha?: string;
+}
+
+export interface WebhookHttpRequest {
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** 按目标格式构造 webhook HTTP 请求头与请求体（兼容通用 JSON、Bark、ntfy、飞书、钉钉） */
+export function buildWebhookRequest(target: ResolvedWebhookTarget, ev: WakeupWebhookEvent): WebhookHttpRequest {
+  const headers: Record<string, string> = {
+    'user-agent': 'srenautix',
+    ...target.headers,
+  };
+  if (target.bearerToken) {
+    headers.authorization = `Bearer ${target.bearerToken}`;
+  }
+  switch (target.format) {
+    case 'bark':
+      headers['content-type'] = 'application/json';
+      return {
+        headers,
+        body: JSON.stringify({
+          title: ev.title,
+          body: ev.body,
+          group: ev.event === 'git_main_watchdog' ? 'srenautix-watchdog' : 'srenautix-p0',
+          level: 'timeSensitive',
+          sound: 'alarm',
+          ...(ev.url ? { url: ev.url } : {}),
+        }),
+      };
+    case 'ntfy':
+      headers['content-type'] = 'text/plain; charset=utf-8';
+      // HTTP 头仅使用 ASCII，避免非 ASCII 字符导致 fetch 抛错；正文保留完整 UTF-8 文本
+      headers.priority = 'urgent';
+      headers.tags = 'rotating_light,srenautix';
+      if (ev.url) {
+        headers.click = ev.url;
+      }
+      return {
+        headers,
+        body: `${ev.title}\n${ev.body}`,
+      };
+    case 'feishu':
+      headers['content-type'] = 'application/json';
+      return {
+        headers,
+        body: JSON.stringify({
+          msg_type: 'text',
+          content: {
+            text: ev.url ? `${ev.title}\n${ev.body}\n${ev.url}` : `${ev.title}\n${ev.body}`,
+          },
+        }),
+      };
+    case 'dingtalk':
+      headers['content-type'] = 'application/json';
+      return {
+        headers,
+        body: JSON.stringify({
+          msgtype: 'text',
+          text: {
+            content: ev.url ? `${ev.title}\n${ev.body}\n${ev.url}` : `${ev.title}\n${ev.body}`,
+          },
+        }),
+      };
+    case 'generic':
+    default:
+      headers['content-type'] = 'application/json';
+      return {
+        headers,
+        body: JSON.stringify({
+          ...ev,
+          console_url: ev.url,
+        }),
+      };
+  }
+}
+
+function redactSecrets(msg: string, target: ResolvedWebhookTarget): string {
+  let out = msg.split(target.url).join('<webhook_url>');
+  if (target.bearerToken) {
+    out = out.split(target.bearerToken).join('<token>');
+  }
+  return out;
+}
+
+export type FetchLike = typeof fetch;
+
+/** webhook 投递失败（错误信息已脱敏，不含原始 URL 与 bearer token） */
+export class WakeupWebhookError extends Error {
+  override name = 'WakeupWebhookError';
+}
+
+/** 发送单次 webhook；错误信息脱敏，不泄露含密钥的 URL 与 bearer token */
+export async function dispatchWebhook(
+  target: ResolvedWebhookTarget,
+  ev: WakeupWebhookEvent,
+  fetchImpl: FetchLike = fetch,
+): Promise<void> {
+  const req = buildWebhookRequest(target, ev);
+  let res: Response;
+  try {
+    res = await fetchImpl(target.url, {
+      method: 'POST',
+      headers: req.headers,
+      body: req.body,
+      signal: AbortSignal.timeout(target.timeoutMs),
+    });
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : String(e);
+    throw new WakeupWebhookError(`webhook ${target.name} 不可达：${redactSecrets(raw, target)}`);
+  }
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 200);
+    throw new WakeupWebhookError(
+      `webhook ${target.name} 返回 HTTP ${res.status}${text ? `：${redactSecrets(text, target)}` : ''}`,
+    );
+  }
+}
+
+export interface ChatMessageRef {
+  chat: string;
+  externalId: string | null;
+  firstDeliveredAt: Date | null;
+}
+
+export interface P0WakeupDeps {
+  config: P0WakeupConfig;
+  store: WakeupStore;
+  metrics: ServerMetrics;
+  prefix: string;
+  consoleUrl: string | null;
+  telegram?: {
+    adapter: ChannelAdapter;
+    limiter: ChannelLimiter;
+  } | null;
+  webhooks: readonly ResolvedWebhookTarget[];
+  fetchImpl?: FetchLike;
+  now?: () => number;
+}
+
+function formatDurationHuman(ms: number, lang: Language): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  if (totalSec < 60) {
+    return lang === 'en' ? `${totalSec}s` : `${totalSec} 秒`;
+  }
+  const mins = Math.floor(totalSec / 60);
+  if (mins < 60) {
+    return lang === 'en' ? `${mins}m` : `${mins} 分钟`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (lang === 'en') {
+    return remMins > 0 ? `${hours}h${remMins}m` : `${hours}h`;
+  }
+  return remMins > 0 ? `${hours} 小时 ${remMins} 分钟` : `${hours} 小时`;
+}
+
+function formatWakeupText(
+  d: DesiredIncidentMessage,
+  attempt: number,
+  maxRepeats: number,
+  elapsedMs: number,
+  prefix: string,
+  lang: Language,
+): { title: string; body: string; telegramText: string; buttonLabel: string } {
+  const head = prefix ? `${prefix} ` : '';
+  const dur = formatDurationHuman(elapsedMs, lang);
+  if (lang === 'en') {
+    const title = `${head}[P0 Wake-up #${attempt}/${maxRepeats}] ${d.message.title}`;
+    const body = `Business-impact incident (${d.label}) remains unclaimed and firing for ${dur}.`;
+    return {
+      title,
+      body,
+      telegramText: `🔔 ${title}\n${body}\nClaim the incident in chat or console to stop reminders.`,
+      buttonLabel: 'Open incident',
+    };
+  }
+  const title = `${head}[P0 唤醒 #${attempt}/${maxRepeats}] ${d.message.title}`;
+  const body = `业务影响事件（${d.label}）持续 ${dur} 仍未认领且未恢复。`;
+  return {
+    title,
+    body,
+    telegramText: `🔔 ${title}\n${body}\n点击原消息「我来处理」或在控制台认领以停止提醒。`,
+    buttonLabel: '查看事件',
+  };
+}
+
+/**
+ * P0 业务影响事件升级唤醒服务：
+ * 监控触发中且未认领的 business_impact 事件，超过 after 后按 repeat_interval 间隔最多提醒 max_repeats 次，
+ * 支持响铃回复 Telegram 原消息（disable_notification: false）与外部升级 webhook，任一目标失败只记日志与指标，
+ * 不影响主通知链路；一旦事件被认领或恢复立即停止。
+ */
+export class P0WakeupService {
+  readonly enabled: boolean;
+  readonly afterMs: number;
+  readonly repeatIntervalMs: number;
+  readonly maxRepeats: number;
+  readonly defaultLanguage: Language = 'zh';
+  private readonly now: () => number;
+  private readonly fetchImpl: FetchLike;
+
+  constructor(private readonly deps: P0WakeupDeps) {
+    this.enabled = deps.config.enabled;
+    this.afterMs = parseDuration('notify.p0_wakeup.after', deps.config.after);
+    this.repeatIntervalMs = deps.config.repeat_interval
+      ? parseDuration('notify.p0_wakeup.repeat_interval', deps.config.repeat_interval)
+      : this.afterMs;
+    this.maxRepeats = deps.config.max_repeats;
+    this.now = deps.now ?? Date.now;
+    this.fetchImpl = deps.fetchImpl ?? fetch;
+    if (this.enabled) {
+      if (deps.config.telegram_ping && deps.telegram) {
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'sent' }, 0);
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' }, 0);
+      }
+      for (const w of deps.webhooks) {
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'sent' }, 0);
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'failed' }, 0);
+      }
+    }
+  }
+
+  /**
+   * 评估当前一轮期望消息列表并执行到期的 P0 唤醒。
+   * desiredByLang：按语言分组的期望事件消息；telegramMessages：每个事件在各 Telegram 群已有消息的外部 id 与首次送达时间。
+   * 返回本轮触发唤醒的事件 id 列表。
+   */
+  async evaluateOnce(
+    desiredByLang: ReadonlyMap<Language, readonly DesiredIncidentMessage[]>,
+    telegramMessages: ReadonlyMap<string, readonly ChatMessageRef[]> = new Map(),
+  ): Promise<string[]> {
+    if (!this.enabled) {
+      return [];
+    }
+    const nowMs = this.now();
+    const nowDate = new Date(nowMs);
+    // 按 incidentId 聚合不同语言的视图，确保每个事件的外部 webhook 每次唤醒只发一次
+    const byIncident = new Map<string, Map<Language, DesiredIncidentMessage>>();
+    for (const [lang, list] of desiredByLang) {
+      for (const d of list) {
+        let m = byIncident.get(d.incidentId);
+        if (!m) {
+          m = new Map();
+          byIncident.set(d.incidentId, m);
+        }
+        m.set(lang, d);
+      }
+    }
+
+    const woken: string[] = [];
+    for (const [incidentId, langMap] of byIncident) {
+      const primary = langMap.get('zh') ?? langMap.values().next().value!;
+      const version = primary.message.incident_version;
+      const eligible =
+        primary.businessImpact === true &&
+        primary.state === 'firing' &&
+        !primary.claimed &&
+        !primary.withheld &&
+        primary.digest !== 'external';
+
+      if (!eligible) {
+        const existing = await this.deps.store.get(incidentId);
+        if (existing && existing.incidentVersion === version && existing.stoppedReason === null) {
+          const reason = primary.claimed ? 'claimed' : primary.state !== 'firing' ? 'resolved' : 'no_business_impact';
+          await this.deps.store.markStopped(incidentId, version, reason, nowDate);
+          logger.info('P0 唤醒已停止', { incident_id: incidentId, version, reason });
+        }
+        continue;
+      }
+
+      const state = await this.deps.store.ensure(incidentId, version, nowDate);
+      if (state.stoppedReason !== null || state.attempts >= this.maxRepeats) {
+        continue;
+      }
+
+      const chatRefs = telegramMessages.get(incidentId) ?? [];
+      const earliestDelivered = earliestDeliveredMs(chatRefs);
+      const anchorMs =
+        version > 1
+          ? state.createdAt.getTime()
+          : earliestDelivered !== null
+            ? Math.max(primary.firstFiringAt.getTime(), earliestDelivered)
+            : primary.firstFiringAt.getTime();
+
+      const due =
+        state.attempts === 0
+          ? nowMs - anchorMs >= this.afterMs
+          : state.lastSentAt !== null && nowMs - state.lastSentAt.getTime() >= this.repeatIntervalMs;
+      if (!due) {
+        continue;
+      }
+
+      const nextAttempt = state.attempts + 1;
+      const elapsedMs = Math.max(0, nowMs - primary.firstFiringAt.getTime());
+      const incidentUrl = this.deps.consoleUrl
+        ? `${this.deps.consoleUrl.replace(/\/+$/, '')}/incidents/${encodeURIComponent(incidentId)}`
+        : null;
+
+      await this.deliverWakeup(langMap, primary, chatRefs, nextAttempt, elapsedMs, incidentUrl, nowDate);
+      await this.deps.store.recordAttempt(incidentId, version, nextAttempt, nowDate);
+      woken.push(incidentId);
+    }
+    return woken;
+  }
+
+  private async deliverWakeup(
+    langMap: ReadonlyMap<Language, DesiredIncidentMessage>,
+    primary: DesiredIncidentMessage,
+    chatRefs: readonly ChatMessageRef[],
+    attempt: number,
+    elapsedMs: number,
+    incidentUrl: string | null,
+    nowDate: Date,
+  ): Promise<void> {
+    // 1. Telegram 响铃回复原消息（disable_notification: false）
+    const tg = this.deps.telegram;
+    if (this.deps.config.telegram_ping && tg && tg.adapter.sendWakeup) {
+      const refByChat = new Map(chatRefs.map((r) => [r.chat, r.externalId]));
+      for (const chat of tg.adapter.chats) {
+        const msg = langMap.get(chat.language) ?? primary;
+        const formatted = formatWakeupText(msg, attempt, this.maxRepeats, elapsedMs, this.deps.prefix, chat.language);
+        const slot = tg.limiter.reserve(chat.chat, this.now());
+        if (!slot.ok) {
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' });
+          logger.warn('P0 唤醒 Telegram 触发限流，本轮跳过', {
+            incident_id: primary.incidentId,
+            chat: chat.chat,
+            attempt,
+          });
+          continue;
+        }
+        try {
+          await tg.adapter.sendWakeup(chat, formatted.telegramText, {
+            replyToExternalId: refByChat.get(chat.chat) ?? null,
+            urlButton: incidentUrl ? { label: formatted.buttonLabel, url: incidentUrl } : null,
+          });
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'sent' });
+          this.deps.metrics.notifySent.inc({ channel: 'telegram', op: 'wakeup' });
+        } catch (e) {
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' });
+          logger.error('P0 唤醒 Telegram 发送失败，不影响主消息投递', {
+            incident_id: primary.incidentId,
+            chat: chat.chat,
+            attempt,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+    }
+
+    // 2. 外部升级 webhook（Bark / ntfy / 飞书 / 钉钉 / 通用 JSON）
+    if (this.deps.webhooks.length > 0) {
+      const formatted = formatWakeupText(
+        primary,
+        attempt,
+        this.maxRepeats,
+        elapsedMs,
+        this.deps.prefix,
+        primary.language,
+      );
+      const ev: WakeupWebhookEvent = {
+        event: 'p0_wakeup',
+        incident_id: primary.incidentId,
+        incident_label: primary.label,
+        cluster_id: primary.clusterId,
+        severity: primary.severity,
+        state: primary.state,
+        title: formatted.title,
+        body: formatted.body,
+        url: incidentUrl,
+        attempt,
+        max_repeats: this.maxRepeats,
+        first_firing_at: primary.firstFiringAt.toISOString(),
+        sent_at: nowDate.toISOString(),
+        language: primary.language,
+      };
+      await this.dispatchAllWebhooks(ev);
+    }
+  }
+
+  /** 向全部已配置的外部 webhook 投递事件（单个失败只记日志与指标，不抛错） */
+  async dispatchAllWebhooks(ev: WakeupWebhookEvent): Promise<void> {
+    for (const w of this.deps.webhooks) {
+      try {
+        await dispatchWebhook(w, ev, this.fetchImpl);
+        this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'sent' });
+      } catch (e) {
+        this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'failed' });
+        logger.error('P0 唤醒 webhook 发送失败，不影响主通知投递', {
+          webhook: w.name,
+          event: ev.event,
+          incident_id: ev.incident_id,
+          attempt: ev.attempt,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+  }
+}
+
+function earliestDeliveredMs(refs: readonly ChatMessageRef[]): number | null {
+  let min: number | null = null;
+  for (const r of refs) {
+    if (r.firstDeliveredAt) {
+      const ms = r.firstDeliveredAt.getTime();
+      if (min === null || ms < min) {
+        min = ms;
+      }
+    }
+  }
+  return min;
+}

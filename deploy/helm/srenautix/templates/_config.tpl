@@ -62,6 +62,24 @@
 {{- $total -}}
 {{- end -}}
 
+{{/* 将 gitWatchdog 的 allowedBots（字符串或 {login, allowedPaths}）规整为 server 配置的下划线键 JSON */}}
+{{- define "srenautix.normalizeAllowedBots" -}}
+{{- $out := list -}}
+{{- range $b := (. | default list) -}}
+{{- if kindIs "string" $b -}}
+{{- $out = append $out $b -}}
+{{- else -}}
+{{- $item := dict "login" $b.login -}}
+{{- $paths := $b.allowedPaths | default $b.allowed_paths -}}
+{{- if $paths -}}
+{{- $_ := set $item "allowed_paths" $paths -}}
+{{- end -}}
+{{- $out = append $out $item -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
 {{/* gateway 策略的最终内容（roles.gateway.policy.content）：启用自愈 PR 且策略中没有 gitops 一节时，
      按 remediation 的值补上 gitops 一节，并在 actions 中加入 gitops_pr（自动批准规则 remediation-pr）。 */}}
 {{- define "srenautix.gatewayPolicyContent" -}}
@@ -376,6 +394,28 @@ github_app:
 issues:
   {{- toYaml $v.issues | nindent 2 }}
 {{- end }}
+{{- with $v.gitWatchdog }}
+{{- if .enabled }}
+git_watchdog:
+  enabled: true
+  interval: {{ .interval }}
+  lookback: {{ .lookback }}
+  {{- with .appBot }}
+  app_bot: {{ . | quote }}
+  {{- end }}
+  allowed_bots: {{ include "srenautix.normalizeAllowedBots" .allowedBots }}
+  notify:
+    channels: {{ .notify.channels }}
+    webhooks: {{ .notify.webhooks }}
+  repositories:
+    {{- range $r := .repositories }}
+    - repo: {{ $r.repo }}
+      branch: {{ default "main" $r.branch }}
+      require_pr: {{ default false $r.requirePr }}
+      allowed_bots: {{ include "srenautix.normalizeAllowedBots" $r.allowedBots }}
+    {{- end }}
+{{- end }}
+{{- end }}
 changes:
   {{- with $v.changes.sources }}
   sources:
@@ -432,6 +472,42 @@ notify:
         impact_cards: {{ .businessImpact.impactCards }}
         within: {{ .businessImpact.within }}
         topology_hops: {{ .businessImpact.topologyHops }}
+  {{- with $v.notifyP0Wakeup }}
+  {{- if .enabled }}
+  p0_wakeup:
+    enabled: true
+    after: {{ .after }}
+    {{- with .repeatInterval }}
+    repeat_interval: {{ . }}
+    {{- end }}
+    max_repeats: {{ int .maxRepeats }}
+    telegram_ping: {{ .telegramPing }}
+    {{- if .webhooks }}
+    webhooks:
+      {{- range $w := .webhooks }}
+      - name: {{ $w.name }}
+        {{- with $w.url }}
+        url: {{ . | quote }}
+        {{- end }}
+        {{- with $w.urlFile }}
+        url_file: {{ . | quote }}
+        {{- end }}
+        format: {{ default "generic" $w.format }}
+        {{- with $w.bearerTokenFile }}
+        bearer_token_file: {{ . | quote }}
+        {{- end }}
+        {{- with $w.headers }}
+        headers: {{ toJson . }}
+        {{- end }}
+        {{- with $w.timeout }}
+        timeout: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- else }}
+    webhooks: []
+    {{- end }}
+  {{- end }}
+  {{- end }}
 {{- end }}
 {{- with $v.remediation }}
 {{- if .enabled }}
