@@ -24,7 +24,7 @@
 |---|---|---|
 | `status`、`events` | `kube.read@v1` | Pod 状态摘要（重启、最近一次终止的原因与时刻、内存 limit、镜像）；Pod 的事件（可选） |
 | `occ` | `trigger.occurrences@v1` | `occurrence_window`（48 小时）内的发生：OOM 重启的区间查询（第一个为正的点之前一个步长内发生终止，取这个下界），Pod 状态中更精确的终止时刻，以及触发带来的发生（驱逐、贴近 limit）；标出没有报告过的发生 |
-| `around` | `metrics.range@v1` | 每次发生前 30 分钟、后 30 分钟，步长 30 秒：Go 存活堆、next_gc、GOMEMLIMIT、GC CPU、GOMAXPROCS、RSS、容器 limit、容器 CPU、节点可用内存，以及绑定的嫌疑项与上下文序列 |
+| `around` | `metrics.range@v1` | 每次发生前 30 分钟、后 30 分钟，步长 30 秒：Go 存活堆、next_gc、GOMEMLIMIT、GC CPU、GOMAXPROCS、RSS、工作集、活跃文件缓存、容器 limit、容器 CPU、节点可用内存，以及绑定的嫌疑项与上下文序列 |
 | `history` | `metrics.range@v1` | 整个工作负载 48 小时，步长 5 分钟：内存序列、上限与嫌疑项序列；峰值型序列（`evidence: peak`）按步长内的最大值取样（`max_over_time` 子查询，分辨率为 `step`；同一信号在任何一个嫌疑项里声明为峰值型都按最大值取样） |
 | `logs`、`previous`、`previous_events` | `logs.events@v1`、`kube.read@v1`、`logs.extract@v1` | 发生之前 30 分钟的日志事件；上一次退出的容器日志尾部中的同样事件 |
 | `kind` | `analyze.memory_kind@v1` | 分类（§3.1） |
@@ -46,6 +46,10 @@
 | `node_pressure` | 原因为驱逐；或 Pod 状态的原因为 Evicted；或 5 分钟内有这个 Pod 的 Evicted 事件；或发生之前 5 分钟内节点可用内存比例低于 `node_available_min` |
 | `near_limit` | 贴近 limit 的触发，没有终止 |
 | `container_limit` | OOMKilled，且不满足上面两项 |
+
+标题与现象按触发的原因写：全部是 OOMKilled 或驱逐时写"内存终止"，全部是贴近 limit 时写"内存持续贴近 limit（未终止）"，两者都有时分别计数。
+
+证据表的"工作集构成"取发生之前 5 分钟内工作集峰值时刻的值：工作集、其中的活跃文件缓存（`container_memory_total_active_file_bytes`）、扣除后占 limit 的比例。贴近 limit 的发生扣除后不高于 `rss_limit_ratio` 时，结论写明由可回收的页缓存推高。没有这两个指标时不写。
 
 | `heap`（`runtime: go`） | 条件 | 写法 |
 |---|---|---|

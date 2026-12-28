@@ -466,6 +466,9 @@ describe('oom-rootcause 嫌疑项的判定分级', () => {
       context: [],
       classified: {
         runtime: 'go',
+        event_text: '',
+        symptom_text: '',
+        cache_driven: [],
         memory_signal: 'm/heap',
         limit_signal: 'm/limit',
         occurrences: [occ],
@@ -529,5 +532,118 @@ describe('oom-rootcause 嫌疑项的判定分级', () => {
     expect([...sdk.peakSignals(extra)]).toEqual(['m/held']);
     expect(sdk.peakExpr('max by (pod) (held)', 300, 30)).toBe('max_over_time((max by (pod) (held))[300s:30s])');
     expect(sdk.peakExpr('held', 300)).toBe('max_over_time((held)[300s:])');
+  });
+});
+
+// 持续贴近 limit 没有终止容器：标题与现象不能写成内存终止，页缓存推高的工作集要写明
+describe('oom-rootcause 贴近 limit 的写法', () => {
+  const T0 = Date.parse('2026-11-05T04:10:00Z');
+  const GiB = 1024 ** 3;
+  const MiB = 1024 ** 2;
+  const flat = (expr: string, v: number): sdk.SignalData => ({
+    expr,
+    series: [
+      { labels: { pod: 'gw-0' }, points: Array.from({ length: 61 }, (_, i) => ({ t: T0 - i * 30_000, v })).reverse() },
+    ],
+  });
+
+  function classify(causes: Array<sdk.Occurrence['cause']>, active: number | null, lang: sdk.Lang = 'zh-CN') {
+    const occ = causes.map((cause): sdk.Occurrence => ({
+      pod: 'gw-0',
+      container: 'gateway',
+      at: T0,
+      cause,
+      source: 'trigger',
+      new: true,
+    }));
+    return sdk.classifyMemory({
+      runtime: 'other',
+      container: 'gateway',
+      occurrences: occ,
+      pods: [],
+      kubeEvents: [],
+      around: occ.map((o) => ({
+        pod: o.pod,
+        container: o.container,
+        at: o.at,
+        from: T0 - 30 * MIN,
+        to: T0,
+        signals: {
+          rss: flat('rss', 1500 * MiB),
+          limit: flat('limit', 3 * GiB),
+          ws: flat('ws', 2900 * MiB),
+          active: active === null ? { expr: '', series: [] } : flat('active', active),
+        },
+      })),
+      signals: {
+        heap: '',
+        next_gc: '',
+        gomemlimit: '',
+        gc_cpu: '',
+        gomaxprocs: '',
+        rss: 'rss',
+        container_limit: 'limit',
+        cpu: '',
+        node_memory_available: '',
+        working_set: 'ws',
+        active_file: 'active',
+      },
+      thresholds: {
+        heap_near_limit_ratio: 0.8,
+        next_gc_near_limit_ratio: 0.9,
+        gc_cpu_ratio: 0.4,
+        gc_cpu_sustain_seconds: 60,
+        node_available_min: 0.1,
+        working_set_ratio: 0.85,
+      },
+      lang,
+    });
+  }
+
+  function render(kind: sdk.MemoryKindOutput, lang: sdk.Lang) {
+    const view = {
+      subject: { kind: 'StatefulSet', namespace: NS, name: 'gw' },
+      params: SKILL.manifest.params,
+      steps: { kind, rank: { headline: 'x' } },
+    };
+    const title = (SKILL.manifest.outputs.issue!.title as Record<string, string>)[lang]!;
+    return {
+      title: sdk.renderTemplate(title, view),
+      body: sdk.renderTemplate(SKILL.templates[`templates/issue.${lang}.md`]!, view),
+    };
+  }
+
+  it('只有贴近 limit 时标题与正文都写明没有终止', () => {
+    const zh = render(classify(['near_limit'], 900 * MiB), 'zh-CN');
+    expect(zh.title).toBe('gw 内存持续贴近 limit（未终止）：x（1 次）');
+    expect(zh.body).toContain('1 次持续贴近 limit，没有因内存终止');
+    expect(zh.body).not.toContain('次内存终止');
+    const en = render(classify(['near_limit'], 900 * MiB, 'en'), 'en');
+    expect(en.title).toBe('gw memory near the limit (not killed): x (1)');
+    expect(en.body).toContain('without a memory kill');
+  });
+
+  it('终止与贴近 limit 都有时分别计数，只有终止与驱逐时写内存终止', () => {
+    expect(classify(['oom_killed', 'near_limit', 'near_limit'], null).symptom_text).toBe(
+      '1 次内存终止、2 次持续贴近 limit（未终止）',
+    );
+    expect(classify(['oom_killed', 'evicted'], null)).toMatchObject({
+      event_text: '内存终止',
+      symptom_text: '2 次内存终止',
+    });
+  });
+
+  it('扣除活跃文件缓存后低于阈值时写明由页缓存推高', () => {
+    const k = classify(['near_limit'], 900 * MiB);
+    expect(k.cache_driven.map((c) => c.pod)).toEqual(['gw-0']);
+    expect(k.rows.find((r) => r.what === '工作集构成')!.value).toContain('扣除后为 limit 的 65%');
+    expect(render(k, 'zh-CN').body).toContain('由可回收的页缓存推高');
+  });
+
+  it('扣除后仍高于阈值、没有缓存指标、或发生了终止时不归因于页缓存', () => {
+    expect(classify(['near_limit'], 100 * MiB).cache_driven).toEqual([]);
+    expect(classify(['near_limit'], null).cache_driven).toEqual([]);
+    expect(classify(['near_limit'], null).rows.some((r) => r.what === '工作集构成')).toBe(false);
+    expect(classify(['oom_killed'], 900 * MiB).cache_driven).toEqual([]);
   });
 });

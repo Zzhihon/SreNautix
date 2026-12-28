@@ -17,6 +17,9 @@ export interface MemorySignals {
   container_limit: string;
   cpu: string;
   node_memory_available: string;
+  /** 工作集与其中的活跃文件缓存；没有声明或没有数据时不写工作集构成 */
+  working_set?: string;
+  active_file?: string;
 }
 
 export interface MemoryThresholds {
@@ -26,6 +29,8 @@ export interface MemoryThresholds {
   gc_cpu_sustain_seconds: number;
   /** 节点可用内存比例低于它算节点压力 */
   node_available_min: number;
+  /** 工作集比例超过它算贴近 limit，与触发条件相同 */
+  working_set_ratio?: number;
 }
 
 export type MemoryKind = 'node_pressure' | 'container_limit' | 'near_limit' | 'unknown';
@@ -51,6 +56,11 @@ export interface MemoryKindOutput {
   memory_signal: string;
   limit_signal: string;
   occurrences: ClassifiedOccurrence[];
+  /** 标题与现象用的说法：只有 OOMKilled 与驱逐算终止，持续贴近 limit 不算 */
+  event_text: string;
+  symptom_text: string;
+  /** 贴近 limit 的发生里，扣除可回收的活跃文件缓存后低于阈值的 */
+  cache_driven: Array<{ pod: string; at_text: string; text: string }>;
   /** 现象一节的事实：limit、GOMEMLIMIT、GOMAXPROCS、镜像 */
   facts: { limit: string | null; gomemlimit: string | null; gomaxprocs: string | null; image: string | null };
   rows: EvidenceRow[];
@@ -86,6 +96,7 @@ export function classifyMemory(i: {
   const rows: EvidenceRow[] = [];
   const inferred: string[] = [];
   const out: ClassifiedOccurrence[] = [];
+  const cacheDriven: MemoryKindOutput['cache_driven'] = [];
   let facts: MemoryKindOutput['facts'] = { limit: null, gomemlimit: null, gomaxprocs: null, image: null };
 
   for (const o of i.occurrences) {
@@ -225,6 +236,35 @@ export function classifyMemory(i: {
         .filter(Boolean)
         .join(pick(L, '，', ', ')),
     });
+    if (w && i.signals.working_set && i.signals.active_file && climit !== null && climit > 0) {
+      // 各部分取工作集峰值时刻的值，不同时刻的峰值不能相加
+      const ws = pre(i.signals.working_set);
+      const wsMax = maxOf(ws);
+      const peakAt = ws.find((p) => p.v === wsMax)?.t;
+      const active = peakAt === undefined ? null : valueAt(podSeries(w, i.signals.active_file).points, peakAt);
+      if (wsMax !== null && active !== null) {
+        const rest = Math.max(0, wsMax - active);
+        const pct = (v: number) => `${Math.round((v / climit) * 100)}%`;
+        const text = pick(
+          L,
+          `工作集 ${fmtValue(wsMax, 'bytes')}（limit 的 ${pct(wsMax)}），其中可回收的活跃文件缓存 ${fmtValue(active, 'bytes')}，扣除后为 limit 的 ${pct(rest)}`,
+          `working set ${fmtValue(wsMax, 'bytes')} (${pct(wsMax)} of the limit), of which ${fmtValue(active, 'bytes')} is reclaimable active file cache; ${pct(rest)} of the limit without it`,
+        );
+        const query = (key: string) => podSeries(w, key).expr;
+        rows.push({
+          when: fmtTime(o.at),
+          pod: o.pod,
+          what: pick(L, '工作集构成', 'working set breakdown'),
+          value: text,
+          basis: pick(L, '观测', 'observed'),
+          query: `${query(i.signals.working_set)} - ${query(i.signals.active_file)}`,
+        });
+        const ratio = i.thresholds.working_set_ratio;
+        if (o.cause === 'near_limit' && ratio !== undefined && wsMax / climit > ratio && rest / climit <= ratio) {
+          cacheDriven.push({ pod: o.pod, at_text: fmtTime(o.at), text });
+        }
+      }
+    }
     if (w) {
       const memExpr = podSeries(w, memorySignal).expr;
       const heapStart = valueAt(podSeries(w, memorySignal).points, w.from + 60_000);
@@ -268,8 +308,34 @@ export function classifyMemory(i: {
       }
     }
   }
+  // 按触发的原因计数，不按 kind：贴近 limit 时节点内存紧张会归为 node_pressure，但同样没有终止
+  const near = out.filter((o) => o.cause === 'near_limit').length;
+  const kills = out.length - near;
+  const [eventText, symptomText] =
+    near === 0
+      ? [pick(L, '内存终止', 'memory kills'), pick(L, `${kills} 次内存终止`, `had ${kills} memory kills`)]
+      : kills === 0
+        ? [
+            pick(L, '内存持续贴近 limit（未终止）', 'memory near the limit (not killed)'),
+            pick(
+              L,
+              `${near} 次持续贴近 limit，没有因内存终止`,
+              `stayed near its memory limit ${near} times, without a memory kill`,
+            ),
+          ]
+        : [
+            pick(L, '内存终止与持续贴近 limit', 'memory kills and memory near the limit'),
+            pick(
+              L,
+              `${kills} 次内存终止、${near} 次持续贴近 limit（未终止）`,
+              `had ${kills} memory kills and stayed near its memory limit ${near} times without a kill`,
+            ),
+          ];
   return {
     runtime: i.runtime,
+    event_text: eventText,
+    symptom_text: symptomText,
+    cache_driven: cacheDriven,
     memory_signal: memorySignal,
     limit_signal: limitSignal,
     occurrences: out,

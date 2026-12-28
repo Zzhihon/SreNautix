@@ -109,4 +109,4 @@ StatefulSet `api-gateway`（命名空间 `shop`，limit 4.0 GiB，GOMEMLIMIT 386
 相关：#98 #101 #104 #107 
 
 ---
-由 SreNautix 技能 oom-rootcause 1.0.0（摘要 `sha256:fixture`，运行 [00000000-0000-4000-8000-000000000001](https://srenautix.example.test/skills/runs/00000000-0000-4000-8000-000000000001)）只读生成；同一根因再次出现时在这里评论。
+由 SreNautix 技能 oom-rootcause 1.1.0（摘要 `sha256:fixture`，运行 [00000000-0000-4000-8000-000000000001](https://srenautix.example.test/skills/runs/00000000-0000-4000-8000-000000000001)）只读生成；同一根因再次出现时在这里评论。

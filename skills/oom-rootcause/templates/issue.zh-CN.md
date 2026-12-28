@@ -4,7 +4,7 @@
 {{/finding.previous_number}}
 ## 现象
 
-{{subject.kind}} `{{subject.name}}`（命名空间 `{{subject.namespace}}`{{#steps.kind.facts.limit}}，limit {{steps.kind.facts.limit}}{{/steps.kind.facts.limit}}{{#steps.kind.facts.gomemlimit}}，GOMEMLIMIT {{steps.kind.facts.gomemlimit}}{{/steps.kind.facts.gomemlimit}}{{#steps.kind.facts.gomaxprocs}}，GOMAXPROCS={{steps.kind.facts.gomaxprocs}}{{/steps.kind.facts.gomaxprocs}}{{#steps.kind.facts.image}}，镜像 `{{steps.kind.facts.image}}`{{/steps.kind.facts.image}}）在最近 {{params.occurrence_window}} 内 {{steps.kind.occurrences.length}} 次内存终止：
+{{subject.kind}} `{{subject.name}}`（命名空间 `{{subject.namespace}}`{{#steps.kind.facts.limit}}，limit {{steps.kind.facts.limit}}{{/steps.kind.facts.limit}}{{#steps.kind.facts.gomemlimit}}，GOMEMLIMIT {{steps.kind.facts.gomemlimit}}{{/steps.kind.facts.gomemlimit}}{{#steps.kind.facts.gomaxprocs}}，GOMAXPROCS={{steps.kind.facts.gomaxprocs}}{{/steps.kind.facts.gomaxprocs}}{{#steps.kind.facts.image}}，镜像 `{{steps.kind.facts.image}}`{{/steps.kind.facts.image}}）在最近 {{params.occurrence_window}} 内 {{steps.kind.symptom_text}}：
 
 | 时间 (UTC) | Pod | 分类 | 说明 |
 |---|---|---|---|
@@ -14,6 +14,9 @@
 
 结论（主因/次因/置信度）：
 
+{{#steps.kind.cache_driven}}
+- **由可回收的页缓存推高**：{{pod}} {{at_text}}，{{text}}，低于触发阈值。页缓存在触及 limit 时先被回收，这部分不会直接导致 OOM，但计入 kubelet 的驱逐判断。
+{{/steps.kind.cache_driven}}
 {{#steps.rank.main}}
 - **主因（置信度{{confidence_text}}）**：{{title}}。{{mechanism}}。
 {{/steps.rank.main}}

@@ -109,4 +109,4 @@ Operations options (listed only, not executed; a human decides):
 Related: #98 #101 #104 #107 
 
 ---
-Generated read-only by SreNautix skill oom-rootcause 1.0.0 (digest `sha256:fixture`, run [00000000-0000-4000-8000-000000000001](https://srenautix.example.test/skills/runs/00000000-0000-4000-8000-000000000001)); recurrences of the same root cause are added here as comments.
+Generated read-only by SreNautix skill oom-rootcause 1.1.0 (digest `sha256:fixture`, run [00000000-0000-4000-8000-000000000001](https://srenautix.example.test/skills/runs/00000000-0000-4000-8000-000000000001)); recurrences of the same root cause are added here as comments.

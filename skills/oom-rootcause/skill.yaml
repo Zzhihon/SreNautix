@@ -3,7 +3,7 @@
 # 工作负载自己的指标、日志事件、代码路径提示与运维选项来自部署方领域包的 skill-bindings.yaml。
 api_version: srenautix.io/skill/v1
 name: oom-rootcause
-version: 1.0.0
+version: 1.1.0
 title: { zh-CN: 内存终止根因, en: Memory kill root cause }
 description:
   zh-CN: 容器因内存被终止或长期贴近 limit 时，只读地分类、取证、检验相关性与反例、定位代码，在业务仓库开 issue 或在已有 issue 下评论
@@ -130,6 +130,8 @@ steps:
         - go-runtime/gc_cpu_cores
         - go-runtime/gomaxprocs
         - workload/container_memory_rss
+        - workload/container_memory_working_set
+        - workload/container_memory_active_file
         - workload/container_memory_limit
         - workload/container_cpu_cores
         - workload/pod_node_memory_available
@@ -211,6 +213,8 @@ steps:
         gc_cpu: go-runtime/gc_cpu_cores
         gomaxprocs: go-runtime/gomaxprocs
         rss: workload/container_memory_rss
+        working_set: workload/container_memory_working_set
+        active_file: workload/container_memory_active_file
         container_limit: workload/container_memory_limit
         cpu: workload/container_cpu_cores
         node_memory_available: workload/pod_node_memory_available
@@ -220,6 +224,7 @@ steps:
         gc_cpu_ratio: { param: gc_cpu_ratio }
         gc_cpu_sustain_seconds: { param: gc_cpu_sustain_seconds }
         node_available_min: { param: node_available_min }
+        working_set_ratio: { param: rss_limit_ratio }
 
   - id: rank
     uses: analyze.suspects@v1
@@ -310,8 +315,8 @@ outputs:
     - { step: requests, field: group.key }
   issue:
     title:
-      zh-CN: '{{subject.name}} 内存终止：{{steps.rank.headline}}（{{steps.kind.occurrences.length}} 次）'
-      en: '{{subject.name}} memory kills: {{steps.rank.headline}} ({{steps.kind.occurrences.length}})'
+      zh-CN: '{{subject.name}} {{steps.kind.event_text}}：{{steps.rank.headline}}（{{steps.kind.occurrences.length}} 次）'
+      en: '{{subject.name}} {{steps.kind.event_text}}: {{steps.rank.headline}} ({{steps.kind.occurrences.length}})'
     templates: { zh-CN: templates/issue.zh-CN.md, en: templates/issue.en.md }
     comment_templates: { zh-CN: templates/comment.zh-CN.md, en: templates/comment.en.md }
     labels: { binding: data.labels }
