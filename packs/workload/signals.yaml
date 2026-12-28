@@ -529,6 +529,17 @@ signals:
     alternatives:
       - expr: max by (namespace, pod, container) (container_memory_rss{$selector, container!="", container!="POD"})
       - expr: max by (namespace, pod, container) (container_memory_working_set_bytes{$selector, container!="", container!="POD"})
+  # 工作集与其中的活跃文件缓存：cAdvisor 的工作集只扣除不活跃的文件缓存，反复读写的文件会把它推高
+  - id: container_memory_working_set
+    kind: metrics
+    unit: bytes
+    alternatives:
+      - expr: max by (namespace, pod, container) (container_memory_working_set_bytes{$selector, container!="", container!="POD"})
+  - id: container_memory_active_file
+    kind: metrics
+    unit: bytes
+    alternatives:
+      - expr: max by (namespace, pod, container) (container_memory_total_active_file_bytes{$selector, container!="", container!="POD"})
   - id: container_memory_limit
     kind: metrics
     unit: bytes

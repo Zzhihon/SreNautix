@@ -4,7 +4,7 @@
 {{/finding.previous_number}}
 ## Symptoms
 
-{{subject.kind}} `{{subject.name}}` (namespace `{{subject.namespace}}`{{#steps.kind.facts.limit}}, limit {{steps.kind.facts.limit}}{{/steps.kind.facts.limit}}{{#steps.kind.facts.gomemlimit}}, GOMEMLIMIT {{steps.kind.facts.gomemlimit}}{{/steps.kind.facts.gomemlimit}}{{#steps.kind.facts.gomaxprocs}}, GOMAXPROCS={{steps.kind.facts.gomaxprocs}}{{/steps.kind.facts.gomaxprocs}}{{#steps.kind.facts.image}}, image `{{steps.kind.facts.image}}`{{/steps.kind.facts.image}}) had {{steps.kind.occurrences.length}} memory kills in the last {{params.occurrence_window}}:
+{{subject.kind}} `{{subject.name}}` (namespace `{{subject.namespace}}`{{#steps.kind.facts.limit}}, limit {{steps.kind.facts.limit}}{{/steps.kind.facts.limit}}{{#steps.kind.facts.gomemlimit}}, GOMEMLIMIT {{steps.kind.facts.gomemlimit}}{{/steps.kind.facts.gomemlimit}}{{#steps.kind.facts.gomaxprocs}}, GOMAXPROCS={{steps.kind.facts.gomaxprocs}}{{/steps.kind.facts.gomaxprocs}}{{#steps.kind.facts.image}}, image `{{steps.kind.facts.image}}`{{/steps.kind.facts.image}}) {{steps.kind.symptom_text}} in the last {{params.occurrence_window}}:
 
 | Time (UTC) | Pod | Kind | Notes |
 |---|---|---|---|
@@ -14,11 +14,14 @@
 
 Conclusion (main / secondary / confidence):
 
+{{#steps.kind.cache_driven}}
+- **Raised by reclaimable page cache**: {{pod}} {{at_text}}, {{text}}, below the trigger threshold. Page cache is reclaimed first at the limit, so this part does not directly cause an OOM kill, but the kubelet counts it for eviction.
+{{/steps.kind.cache_driven}}
 {{#steps.rank.main}}
 - **Main cause (confidence {{confidence_text}})**: {{title}}. {{mechanism}}.
 {{/steps.rank.main}}
 {{^steps.rank.main}}
-- No suspect is supported by metrics and logs in the windows before the kills; the cause is not explained, see §5.
+- No suspect is supported by metrics and logs in the windows before the occurrences; the cause is not explained, see §5.
 {{/steps.rank.main}}
 {{#steps.rank.others}}
 - **Another trigger (confidence {{confidence_text}})**: {{pods_and_times}} was driven by {{title}}. {{mechanism}}.
