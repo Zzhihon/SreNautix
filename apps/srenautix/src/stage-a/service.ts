@@ -1,4 +1,4 @@
-import type { Incident, StageAReport } from '@srenautix/contract';
+import type { Incident, ReleaseRegression, StageAReport } from '@srenautix/contract';
 import { isIgnorable, observeFingerprint, type FingerprintState } from '@srenautix/core';
 import type pg from 'pg';
 import type { AlertMatcher } from '../alerts/business-impact.js';
@@ -43,6 +43,11 @@ export class StageAService {
      * 告警时不按计划内退役判为 ignore（ADR 0167）
      */
     private readonly impactAlerts: readonly AlertMatcher[] = [],
+    /**
+     * 疑似版本回归（ADR 0217）：按事件的各次发生与根因组件的版本历史判断；没有时不判断。出错时记日志、按不成立处理，
+     * 不影响阶段 A 的其余部分
+     */
+    private readonly releaseRegression: ((inc: Incident) => Promise<ReleaseRegression | null>) | null = null,
   ) {}
 
   /**
@@ -113,6 +118,18 @@ export class StageAService {
     return out;
   }
 
+  private async regressionOf(inc: Incident): Promise<ReleaseRegression | null> {
+    if (!this.releaseRegression) {
+      return null;
+    }
+    try {
+      return await this.releaseRegression(inc);
+    } catch (err) {
+      logger.warn('疑似版本回归判断失败，按不成立处理', { incident_id: inc.incident_id, error: err });
+      return null;
+    }
+  }
+
   async run(inc: Incident): Promise<StageAOutcome> {
     const memberIds = inc.members.filter((m) => m.left_version === null).map((m) => m.alert_id);
     // 修复之前入库的 Watchdog、InfoInhibitor 与 severity=none 成员不参与阶段 A（事件引擎重算后它们离开事件）
@@ -134,6 +151,7 @@ export class StageAService {
     const fp = observeFingerprint(st.rows[0]?.fingerprint_state ?? null, observed);
     const excludedBy = this.rules.excluded(inc, alerts, run);
     const now = await this.pool.query<{ now: Date }>('SELECT now() AS now');
+    const regression = await this.regressionOf(inc);
     const base = {
       incident: inc,
       alerts,
@@ -144,6 +162,7 @@ export class StageAService {
       ...(run.required ? { required: run.required } : {}),
       // 确定性结论规则（ADR 0178）
       ruleConclusions: this.rules.conclude(inc, alerts, run),
+      releaseRegression: regression,
       degraded: false,
       fingerprint: fp.state.current,
       now: (now.rows[0] as { now: Date }).now,

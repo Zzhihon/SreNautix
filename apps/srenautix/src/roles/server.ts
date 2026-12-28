@@ -2,7 +2,16 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { hostname } from 'node:os';
 import type { ChangeEvent } from '@srenautix/contract';
-import { matchTypeByName, setExternalLabels, type ResolvedRcaParams } from '@srenautix/core';
+import {
+  incidentOccurrences,
+  matchTypeByName,
+  RELEASE_REGRESSION_MIN_OCCURRENCES,
+  RELEASE_REGRESSION_STEADY_MS,
+  RELEASE_REGRESSION_WINDOW_MS,
+  releaseRegression,
+  setExternalLabels,
+  type ResolvedRcaParams,
+} from '@srenautix/core';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { parse as parseYaml } from 'yaml';
@@ -23,7 +32,7 @@ import { parseDuration, parseListen, readSecretFile } from '../kernel/files.js';
 import { loadServerConfig, opsRepositories, type ServerConfig } from '../config/server.js';
 import { externalRootSettings } from '../notify/config.js';
 import { noveltyOptions } from '../config/novelty.js';
-import { kubernetesRollouts } from '../changes/kubernetes.js';
+import { kubernetesRollouts, releaseHistory } from '../changes/kubernetes.js';
 import { ksmRollouts } from '../changes/ksm-rollouts.js';
 import { MetricsChanges } from '../changes/metrics-changes.js';
 import { mergeChanges } from '../changes/pending-sync.js';
@@ -716,6 +725,26 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
     (cl, ids) => ingest.reresolve(cl, ids),
     // 业务影响告警：处置推导、通知与首条消息时延用同一个定义（ADR 0166）
     c.notify.business_impact_alerts,
+    // 疑似版本回归（ADR 0217）：根因组件的版本取 Kubernetes 发布推导用的版本标签（ADR 0104），没有开启时不判断
+    c.changes.kubernetes.enabled
+      ? async (inc) => {
+          const occurrences = incidentOccurrences([inc]);
+          const root = inc.root.component;
+          if (root === null || occurrences.length < RELEASE_REGRESSION_MIN_OCCURRENCES) {
+            return null;
+          }
+          const first = occurrences[0]!.start;
+          const history = await releaseHistory(
+            pool,
+            inc.cluster_id,
+            root,
+            new Date(first - RELEASE_REGRESSION_STEADY_MS),
+            new Date(first + RELEASE_REGRESSION_WINDOW_MS),
+            c.changes.kubernetes.revision_labels,
+          );
+          return releaseRegression(occurrences, history);
+        }
+      : null,
   );
   let degraded = false;
   const pipeline = new IncidentPipeline(c.cluster_id, engine, stageA, scheduler, pool, metrics, {

@@ -5,6 +5,7 @@ import type {
   Disposition,
   EvidenceResult,
   Incident,
+  ReleaseRegression,
   RuleConclusion,
   StageAReport,
 } from '@srenautix/contract';
@@ -38,6 +39,8 @@ export interface DispositionInput {
   excludedBy: string | null;
   /** 业务影响告警（notify.business_impact_alerts，ADR 0166）；为空时没有业务影响告警 */
   impactAlerts?: readonly AlertMatcher[];
+  /** 疑似版本回归（ADR 0217）；不成立或没有计算时为 null */
+  releaseRegression?: ReleaseRegression | null;
 }
 
 /** 事件现有成员中的业务影响告警（ADR 0166），不论状态 */
@@ -118,7 +121,8 @@ export function impactEvidence(cards: readonly EvidenceResult[]): EvidenceResult
  * 确定性的处置判断（DESIGN §7.1）：
  * ignore：命中抑制规则、领域包的排除规则、全部成员告警由计划内的退役解释（ADR 0167），或者只有 forecast 和长期告警；
  * 有触发中的业务影响告警、并且有异常卡时不给 ignore（ADR 0163、0166）；
- * act：有动作明确的规则提议；escalate：critical 且有歧义，或者观测失明；undetermined：其余情况。
+ * escalate：同一系列在不同版本上反复发生（疑似版本回归，ADR 0217），先于规则提议；act：有动作明确的规则提议；
+ * escalate：观测失明，或者 critical 且有歧义；undetermined：其余情况。
  */
 export function disposition(i: DispositionInput): {
   disposition: Disposition;
@@ -141,6 +145,10 @@ export function disposition(i: DispositionInput): {
     if (own.length > 0 && own.every((a) => a.classification.role === 'forecast' || a.classification.chronic)) {
       return { disposition: 'ignore', reason: 'forecast_or_chronic_only' };
     }
+  }
+  // 疑似版本回归先于规则提议：规则提议修的是症状，回退到上一个版本也仍在回归之后（ADR 0217）
+  if (i.releaseRegression) {
+    return { disposition: 'escalate', reason: 'release_regression' };
   }
   if (i.ruleActions > 0) {
     return { disposition: 'act', reason: 'rule_action' };
@@ -229,5 +237,6 @@ export function buildReport(b: BuildInput): StageAReport {
     rendered_at: b.now.toISOString(),
     ...(b.required ? { required_evidence: b.required } : {}),
     rule_conclusions: b.ruleConclusions,
+    ...(b.releaseRegression ? { release_regression: b.releaseRegression } : {}),
   };
 }

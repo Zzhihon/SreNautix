@@ -813,6 +813,8 @@ export function incidentSegments(
         observability_blind: i.observability_blind,
         stage_a_disposition: c.stageA.disposition,
         stage_a_reason: c.stageA.disposition_reason,
+        // 疑似版本回归（ADR 0217）：只在成立时出现，提示词的其余部分不变
+        ...(c.stageA.release_regression ? { release_regression: c.stageA.release_regression } : {}),
       }),
       facts,
       'allow',

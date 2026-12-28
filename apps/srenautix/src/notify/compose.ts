@@ -147,6 +147,7 @@ const T = {
       rule_action: '有动作明确的规则提议',
       critical_ambiguous: 'critical 且根因有歧义',
       observability_blind: '观测失明：至少一半的证据卡没有数据',
+      release_regression: '同一症状在不同版本上反复发生，疑似版本回归',
       default: '证据不足以给出处理或忽略',
     } as Record<string, string>,
     level: {
@@ -266,6 +267,7 @@ const T = {
       `${n} 个候选，第一名得分 ${s.toFixed(2)}，与第二名分差 ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: '处置：',
     briefRoot: '根因：',
+    briefRecurrence: '复发：',
     briefSymptom: '现象：',
     briefImpact: '影响：',
     briefNext: '下一步：',
@@ -285,6 +287,8 @@ const T = {
       item: '；',
       proposal: (n: number) => `提议 ${n}：`,
       runbook: '按 runbook ',
+      regression: (n: number, k: number) => `同一症状在 ${k} 个版本上发生 ${n} 次，首次出现在 `,
+      regressionTail: '，疑似版本回归',
     },
     stageAReason: '阶段 A：',
     why: (lvl: string, ok: number) => `为什么是“${lvl}”（代码判定，四项条件满足 ${ok} 项）：`,
@@ -400,6 +404,7 @@ const T = {
       rule_action: 'a rule proposal with a clear action',
       critical_ambiguous: 'critical with an ambiguous root cause',
       observability_blind: 'observability blind: at least half of the cards have no data',
+      release_regression: 'the same symptom recurred across releases, suspected release regression',
       default: 'evidence does not support act or ignore',
     } as Record<string, string>,
     level: {
@@ -522,6 +527,7 @@ const T = {
       `${n} candidates, top score ${s.toFixed(2)}, margin to the second ${m === null ? '-' : m.toFixed(2)}`,
     dispositionLine: 'Disposition: ',
     briefRoot: 'Root cause: ',
+    briefRecurrence: 'Recurrence: ',
     briefSymptom: 'Symptom: ',
     briefImpact: 'Impact: ',
     briefNext: 'Next: ',
@@ -544,6 +550,8 @@ const T = {
       item: '; ',
       proposal: (n: number) => `proposal ${n}: `,
       runbook: 'follow runbook ',
+      regression: (n: number, k: number) => `the same symptom occurred ${n} times across ${k} releases, first under `,
+      regressionTail: '; suspected release regression',
     },
     stageAReason: 'stage A: ',
     why: (lvl: string, ok: number) => `Why "${lvl}" (judged by code, ${ok} of 4 conditions hold):`,
@@ -2279,6 +2287,7 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
     const blast = blastRadius(i.subgraph ?? null, root, i.objectService);
     impactLine = [P(t.head.noImpact), ...(blast.length ? [P(t.head.ifPersists(blast.join(t.list)))] : [])];
   }
+  const regression = i.stageA?.release_regression ?? null;
   const firstRecommendation = out?.recommendations[0];
   const nextByModel = !nums[0] && firstRecommendation?.generated_by === 'model';
   let nextRuns: NotifyRun[] | null = null;
@@ -2295,6 +2304,17 @@ export function composeMessage(i: ComposeInput): { message: NotifyMessage; targe
   }
   const brief: NotifyBlock[] = [
     ...(rootRuns ? [text([P(t.briefRoot), ...rootRuns], { model: !!out })] : []),
+    // 疑似版本回归（ADR 0217）：阶段 A 判定成立时紧跟根因行，研判结论另有所指时也照常写
+    ...(regression
+      ? [
+          text([
+            P(t.briefRecurrence),
+            P(t.head.regression(regression.occurrences, regression.releases.length)),
+            C(regression.first_release),
+            P(t.head.regressionTail),
+          ]),
+        ]
+      : []),
     ...(symptom.length ? [text([P(t.briefSymptom), ...symptom])] : []),
     ...(impactLine ? [text([P(t.briefImpact), ...impactLine])] : []),
     ...(nextRuns ? [text([P(t.briefNext), ...nextRuns], { model: nextByModel })] : []),

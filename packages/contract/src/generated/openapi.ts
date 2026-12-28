@@ -6589,6 +6589,20 @@ export type components = {
           type: 'end';
         };
     /**
+     * ReleaseRegression
+     * @description 疑似版本回归（契约 2.72.0，ADR 0217）：事件第一次发生后 24 小时内，开始前 20 分钟根因组件的版本没有变化的发生至少 3 次，并且经过了至少 2 个版本。不成立、根因组件没有版本标签、降级通道与契约 2.72.0 之前的报告没有这个字段
+     */
+    ReleaseRegression: {
+      first_at: components['schemas']['Timestamp'];
+      /** @description 第一次计入的发生所在的版本（根因组件版本标签的取值）：回归在这个版本或更早引入 */
+      first_release: string;
+      last_at: components['schemas']['Timestamp'];
+      /** @description 计入的发生次数 */
+      occurrences: number;
+      /** @description 计入的发生经过的版本，按第一次出现的先后排列，至少两个 */
+      releases: string[];
+    };
+    /**
      * ResearchManifest
      * @description 研判清单（DESIGN §8.5）：复现一次研判需要的全部版本信息，以及出境清单（§8.4）。后处理部分可以基于已保存的响应精确重放；重新采样模型得到的是一个分布
      */
@@ -7658,7 +7672,7 @@ export type components = {
       degraded: boolean;
       disposition: components['schemas']['Disposition'];
       /**
-       * @description suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；default：其余情况
+       * @description suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；release_regression：同一系列在不同版本上反复发生，疑似版本回归（契约 2.72.0，ADR 0217）；default：其余情况
        * @enum {string}
        */
       disposition_reason:
@@ -7669,12 +7683,14 @@ export type components = {
         | 'rule_action'
         | 'critical_ambiguous'
         | 'observability_blind'
+        | 'release_regression'
         | 'default';
       /** @description 判定向量的指纹（带迟滞，见 docs/core/convergence.md） */
       evidence_fingerprint: components['schemas']['Sha256'];
       incident_id: components['schemas']['Uuid'];
       incident_version: number;
       observability_blind: boolean;
+      release_regression?: components['schemas']['ReleaseRegression'];
       rendered_at: components['schemas']['Timestamp'];
       report_id: components['schemas']['Uuid'];
       /** @description 成员告警的最低取证集合（契约 2.31.0，ADR 0153）：目录条目声明了 required_cards、能解析出实体的在场成员告警，每条一项。旧版本的报告没有这个字段 */
@@ -7701,6 +7717,20 @@ export type components = {
         text: string;
       }[];
       $defs: {
+        /**
+         * ReleaseRegression
+         * @description 疑似版本回归（契约 2.72.0，ADR 0217）：事件第一次发生后 24 小时内，开始前 20 分钟根因组件的版本没有变化的发生至少 3 次，并且经过了至少 2 个版本。不成立、根因组件没有版本标签、降级通道与契约 2.72.0 之前的报告没有这个字段
+         */
+        ReleaseRegression: {
+          first_at: components['schemas']['Timestamp'];
+          /** @description 第一次计入的发生所在的版本（根因组件版本标签的取值）：回归在这个版本或更早引入 */
+          first_release: string;
+          last_at: components['schemas']['Timestamp'];
+          /** @description 计入的发生次数 */
+          occurrences: number;
+          /** @description 计入的发生经过的版本，按第一次出现的先后排列，至少两个 */
+          releases: string[];
+        };
         /** RuleConclusion */
         RuleConclusion: {
           /** @description 满足条件的证据：card:<n>（本报告的卡）、alert:<n>（成员告警，按事件成员顺序）、change:<n>（事件的变更），按条件顺序，去重 */
