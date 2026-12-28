@@ -1,5 +1,5 @@
 // 本文件由 packages/contract/scripts/gen.ts 从 contract/ 生成，不要手工修改。
-export const CONTRACT_VERSION = '2.71.0';
+export const CONTRACT_VERSION = '2.72.0';
 
 export const SCHEMAS: Record<string, Record<string, unknown>> = {
   'https://srenautix.io/contract/gateway/v1/action-catalog.schema.json': {
@@ -1768,9 +1768,9 @@ export const SCHEMAS: Record<string, Record<string, unknown>> = {
           },
           brief: {
             type: 'array',
-            maxItems: 4,
+            maxItems: 5,
             description:
-              '结论块（契约 2.55.0，ADR 0194；契约 2.71.0 起按 ADR 0211）：标题之下依次是根因（研判档位为证据一致或可能、或有规则结论时才有）、现象、影响、下一步，各一行；没有有效内容的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段',
+              '结论块（契约 2.55.0，ADR 0194；契约 2.71.0 起按 ADR 0211）：标题之下依次是根因（研判档位为证据一致或可能、或有规则结论时才有）、复发（阶段 A 判为疑似版本回归时才有，契约 2.72.0，ADR 0217）、现象、影响、下一步，各一行；没有有效内容的行不出现。渠道放在标题之后、各段之前，不折叠、不省略。之前版本的消息没有这个字段',
             items: { $ref: '#/$defs/Block' },
           },
           sections: { type: 'array', items: { $ref: '#/$defs/Section' } },
@@ -10234,7 +10234,7 @@ export const SCHEMAS: Record<string, Record<string, unknown>> = {
       disposition_reason: {
         type: 'string',
         description:
-          'suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；default：其余情况',
+          'suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；release_regression：同一系列在不同版本上反复发生，疑似版本回归（契约 2.72.0，ADR 0217）；default：其余情况',
         enum: [
           'suppressed',
           'pack_exclude',
@@ -10243,6 +10243,7 @@ export const SCHEMAS: Record<string, Record<string, unknown>> = {
           'rule_action',
           'critical_ambiguous',
           'observability_blind',
+          'release_regression',
           'default',
         ],
       },
@@ -10309,8 +10310,32 @@ export const SCHEMAS: Record<string, Record<string, unknown>> = {
         maxItems: 3,
         items: { $ref: '#/$defs/RuleConclusion' },
       },
+      release_regression: { $ref: '#/$defs/ReleaseRegression' },
     },
     $defs: {
+      ReleaseRegression: {
+        title: 'ReleaseRegression',
+        description:
+          '疑似版本回归（契约 2.72.0，ADR 0217）：事件第一次发生后 24 小时内，开始前 20 分钟根因组件的版本没有变化的发生至少 3 次，并且经过了至少 2 个版本。不成立、根因组件没有版本标签、降级通道与契约 2.72.0 之前的报告没有这个字段',
+        type: 'object',
+        additionalProperties: false,
+        required: ['first_release', 'releases', 'occurrences', 'first_at', 'last_at'],
+        properties: {
+          first_release: {
+            type: 'string',
+            minLength: 1,
+            description: '第一次计入的发生所在的版本（根因组件版本标签的取值）：回归在这个版本或更早引入',
+          },
+          releases: {
+            type: 'array',
+            description: '计入的发生经过的版本，按第一次出现的先后排列，至少两个',
+            items: { type: 'string', minLength: 1 },
+          },
+          occurrences: { type: 'integer', minimum: 3, description: '计入的发生次数' },
+          first_at: { $ref: 'common.schema.json#/$defs/Timestamp' },
+          last_at: { $ref: 'common.schema.json#/$defs/Timestamp' },
+        },
+      },
       RuleConclusion: {
         title: 'RuleConclusion',
         type: 'object',

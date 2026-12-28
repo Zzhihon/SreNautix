@@ -94,7 +94,7 @@ conclude 返回 `hypothesis_id: null` 时，如果账本中处于支持状态的
 
 ## 处置
 
-处置在结论阶梯之后由代码推导，模型给出的处置是输入之一（ADR 0138、0162、0163、0167、0168），依次判断：
+处置在结论阶梯之后由代码推导，模型给出的处置是输入之一（ADR 0138、0162、0163、0167、0168、0217），依次判断：
 
 1. 观测失明：escalate；
 2. ignore 的确定性依据（阶段 A 已判为 ignore，原因是 `planned_retirement` 时依据记为 `planned_retirement`，其余记为 `stage_a`；likely 以上的研判根因是集群外部组件；得出结论的卡全部正常；影响卡全部正常），并且没有规则提议与适用的修复模板，也没有"处置依据的 `business_impact` 中有触发中的业务影响告警（ADR 0166）、同时有规则判定的异常卡（常态的不算）"：ignore。模型给出的有效提议不生效，研判输出的 `proposals` 为空，`validation_notes` 写明提议数与每条提议的动作和假设（ADR 0168）；
@@ -103,7 +103,8 @@ conclude 返回 `hypothesis_id: null` 时，如果账本中处于支持状态的
    - 研判根因与发现根因都在处置依据的 `declared` 中（由 GitOps 仓库声明的运行中组件，管理着候选根因的 GitOps 应用与逻辑组件除外），选中的假设有规则判定的支持卡；
 4. 模型给出 act：还可以由有效提议、规则提议，或修复模板使用的根因（档位低于 likely 时为事件根因）上的修复模板支撑；都没有时按严重度改写（critical 为 escalate，其余为 undetermined）；
 5. 模型给出 ignore 而第 2 步不成立：按严重度改写；
-6. 其余保持模型的取值。
+6. 其余保持模型的取值；
+7. 阶段 A 判为疑似版本回归（`release_regression`，ADR 0217）：前面得出 act、undetermined，或依据为 `evidence_normal`、`impact_normal` 的 ignore 时改为 escalate。act 的提议保留，ignore 时不生效的提议仍不生效；依据为 `stage_a`、`planned_retirement`、`external` 的 ignore 不变。
 
 每一次改写都写进 `validation_notes`。处置为 ignore 时研判输出的 `ignore_basis` 写明成立的依据（`stage_a`、`planned_retirement`、`external`、`evidence_normal`、`impact_normal`），自愈 PR 的告警调优按它判断（ADR 0170）。
 

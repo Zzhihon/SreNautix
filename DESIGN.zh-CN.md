@@ -350,6 +350,7 @@
   | 结果 | 条件 |
   |---|---|
   | `ignore` | 事件被抑制（SreNautix 的抑制规则或告警源的静默；告警源的抑制规则不算）、命中领域包的排除规则、全部成员告警由带 planned_by 的退役解释并且成员中没有业务影响告警（`planned_retirement`，不推送消息，ADR 0167），或者只有 forecast 和长期告警；有触发中的业务影响告警（`notify.business_impact_alerts`，ADR 0166）并且有异常卡时不给 ignore（ADR 0163） |
+  | `escalate` | 疑似版本回归：系列第一次发生后 24 小时内，稳态（开始前 20 分钟根因组件的版本没有变化）的发生至少 3 次、经过至少 2 个版本，先于规则提议（ADR 0217） |
   | `act` | 有动作明确的规则提议 |
   | `escalate` | critical 且有歧义，或者观测失明 |
   | `undetermined` | 其余情况 |
@@ -370,7 +371,7 @@
 | `discriminate` | 由控制器执行这些检查，把结果判定为新的卡，写入假设账本 |
 | `conclude` | 输出 `disposition`、根因范围 `cause_scope`、现状与背景、根因、修复建议和提议 |
 
-- 最终的 `disposition` 由代码在结论阶梯之后推导，模型的取值是输入之一（ADR 0138）：观测失明为 escalate；ignore 只按确定性依据给出（阶段 A 已判为 ignore，其中计划内退役的依据记为 planned_retirement；likely 以上的根因是领域包声明的集群外部组件；没有异常卡；影响卡全部正常），并且不带修复（规则提议与适用的修复模板阻止 ignore；依据成立时模型给出的提议不生效，只记在研判备注里，ADR 0168），有触发中的业务影响告警并且有异常卡时不给 ignore（ADR 0163、0166）；act 表示有可以经 Git 或动作目录执行的处置（ADR 0162）：likely 以上的根因上有适用的修复模板，或者 likely 以上的根因与发现根因都是 GitOps 仓库声明的运行中组件、选中的假设有规则判定的支持卡时，不论模型给出什么都为 act；模型给出的 act 另外可以由有效提议、规则提议支撑，都没有时按严重度改写为 escalate 或 undetermined；其余情况下 escalate（需要应用代码、外部服务方或人决定）与 undetermined 保持模型的取值。研判处置为 act 而没有提议的事件按 repo_change 开 issue 跟进。
+- 最终的 `disposition` 由代码在结论阶梯之后推导，模型的取值是输入之一（ADR 0138）：观测失明为 escalate；ignore 只按确定性依据给出（阶段 A 已判为 ignore，其中计划内退役的依据记为 planned_retirement；likely 以上的根因是领域包声明的集群外部组件；没有异常卡；影响卡全部正常），并且不带修复（规则提议与适用的修复模板阻止 ignore；依据成立时模型给出的提议不生效，只记在研判备注里，ADR 0168），有触发中的业务影响告警并且有异常卡时不给 ignore（ADR 0163、0166）；act 表示有可以经 Git 或动作目录执行的处置（ADR 0162）：likely 以上的根因上有适用的修复模板，或者 likely 以上的根因与发现根因都是 GitOps 仓库声明的运行中组件、选中的假设有规则判定的支持卡时，不论模型给出什么都为 act；模型给出的 act 另外可以由有效提议、规则提议支撑，都没有时按严重度改写为 escalate 或 undetermined；其余情况下 escalate（需要应用代码、外部服务方或人决定）与 undetermined 保持模型的取值。阶段 A 判为疑似版本回归时，act（提议保留）、undetermined 与依据为证据正常的 ignore 改为 escalate，外部组件与阶段 A 给出的 ignore 不变（ADR 0217）。研判处置为 act 而没有提议的事件按 repo_change 开 issue 跟进。
 - 根因范围 `cause_scope`（local、configuration、downstream、upstream、infrastructure、unknown）由模型给出，代码在结论阶梯之后按确定性依据校正（ADR 0170）：根因是领域包声明的集群外部组件时为 upstream；根因不由 GitOps 仓库负责（不是仓库声明的组件，也不是管理它们的 GitOps 应用）时不能是 local 或 configuration；结论为 undetermined 或没有选中根因时为 unknown。处置为 ignore 时研判输出另外写明成立的依据 `ignore_basis`。
 - 自愈 PR 的准入（ADR 0170）：修改系统本身的修复（发布回退、配置与资源）要求根因范围为 local 或 configuration、结论有证据卡支撑而不只是成员告警与变更、支撑卡中有运行时证据（指标、日志、数据库统计或 Kubernetes 只读检查）、补丁修改的文件在基线上存在并且研判根因由仓库负责；告警调优要求处置为 ignore 且依据说明系统状态正常（阶段 A 的确定性 ignore、得出结论的卡全部正常或影响卡全部正常）。不满足时只记跳过代码与原因，修复留在研判的建议与事件 issue 里；原因写入审计链、指标与控制台的事件时间线。
 - 没有命中告警目录条目的告警是覆盖缺口，不开自愈 PR（ADR 0171）：每个（集群，告警名）在 ops 仓库开一个带 `coverage` 标签的 issue，再次出现在新的事件里时只追加评论，人关闭之后不再重开；每小时上限与事件 issue 共用。

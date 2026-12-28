@@ -44,7 +44,10 @@ export interface DispositionInput {
   /** 模型给出的处置 */
   model: Disposition;
   incident: Pick<Incident, 'severity' | 'root'>;
-  stageA: Pick<StageAReport, 'observability_blind' | 'disposition' | 'disposition_reason' | 'rule_proposals'>;
+  stageA: Pick<
+    StageAReport,
+    'observability_blind' | 'disposition' | 'disposition_reason' | 'rule_proposals' | 'release_regression'
+  >;
   /** 结论阶梯的档位 */
   level: ConclusionLevel;
   /** 选中的研判根因；没有选中假设时为 null */
@@ -154,7 +157,32 @@ function ignoreBasis(i: DispositionInput, templates: readonly string[]): { basis
   return null;
 }
 
+/** ignore 的这些依据由集群外部组件或阶段 A 的确定性判断给出，疑似版本回归不改变它们（ADR 0217） */
+const REGRESSION_KEEPS_IGNORE: ReadonlySet<IgnoreBasis> = new Set(['external', 'stage_a', 'planned_retirement']);
+
+/**
+ * 研判的处置（ADR 0138、0162）。阶段 A 判为疑似版本回归（ADR 0217）时改为 escalate：同一症状在不同版本上反复出现，
+ * 要由人确认是不是版本引入的、回退到哪个版本之前。act 的提议与修复模板修的是症状，提议保留、由人决定；
+ * ignore 只在依据是证据正常（evidence_normal、impact_normal）时改，集群外部组件与阶段 A 给出的 ignore 不变
+ */
 export function deriveDisposition(i: DispositionInput): DispositionResult {
+  const r = deriveBase(i);
+  const regression = i.stageA.release_regression;
+  if (
+    !regression ||
+    r.disposition === 'escalate' ||
+    (r.disposition === 'ignore' && r.basis !== null && REGRESSION_KEEPS_IGNORE.has(r.basis))
+  ) {
+    return r;
+  }
+  r.notes.push(
+    `阶段 A 判为疑似版本回归（${regression.occurrences} 次发生经过 ${regression.releases.length} 个版本，首次出现在 ${regression.first_release}），处置由 ${r.disposition} 改为 escalate`,
+  );
+  // ignore 时不生效的提议仍不生效，与已经写下的说明一致
+  return { ...r, disposition: 'escalate', basis: null };
+}
+
+function deriveBase(i: DispositionInput): DispositionResult {
   const notes: string[] = [];
   const fallback: Disposition = i.incident.severity === 'critical' ? 'escalate' : 'undetermined';
   const templates = fixTemplates(i.facts, templateRoot(i.level, i.root, i.incident.root.component));

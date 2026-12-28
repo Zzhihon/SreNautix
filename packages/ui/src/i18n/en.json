@@ -337,6 +337,7 @@
   "verdict.stage_a.rule_action": "{root} has a rule proposal with a clear action.",
   "verdict.stage_a.critical_ambiguous": "Critical incident with an ambiguous root between {root} and another candidate; escalate.",
   "verdict.stage_a.observability_blind": "At least half of the evidence cards have no data; observability blind, escalate.",
+  "verdict.stage_a.release_regression": "The same symptom on {root} recurred across releases; suspected release regression, escalate.",
   "verdict.stage_a.default": "Root candidate {root}; deterministic evidence is not enough for a disposition.",
   "verdict.researching": "Model research in progress: {step}",
   "verdict.researched_ago": "Researched {ago}",

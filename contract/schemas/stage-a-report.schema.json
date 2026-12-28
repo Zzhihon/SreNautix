@@ -29,7 +29,7 @@
     "disposition": { "$ref": "common.schema.json#/$defs/Disposition" },
     "disposition_reason": {
       "type": "string",
-      "description": "suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；default：其余情况",
+      "description": "suppressed：命中抑制规则；pack_exclude：命中领域包的排除规则；planned_retirement：全部成员告警由带 planned_by 的退役解释，并且没有业务影响告警（契约 2.36.0）；forecast_or_chronic_only：只有 forecast 和长期告警；rule_action：有动作明确的规则提议；critical_ambiguous：critical 且根因有歧义；observability_blind：观测失明；release_regression：同一系列在不同版本上反复发生，疑似版本回归（契约 2.72.0，ADR 0217）；default：其余情况",
       "enum": [
         "suppressed",
         "pack_exclude",
@@ -38,6 +38,7 @@
         "rule_action",
         "critical_ambiguous",
         "observability_blind",
+        "release_regression",
         "default"
       ]
     },
@@ -113,9 +114,32 @@
       "description": "领域包的确定性结论规则（conclusions.yaml，契约 2.43.0，ADR 0178）命中的结论，按根因候选的排名排列（候选之外的组件在后），同一规则在同一组件上只出一条，最多 3 条。研判可用时它们作为假设 h7–h9 进入账本；没有阶段 B 结论时，群消息与事件详情显示它们并标明“规则判定”。契约 2.43.0 之前的报告没有这个字段",
       "maxItems": 3,
       "items": { "$ref": "#/$defs/RuleConclusion" }
-    }
+    },
+    "release_regression": { "$ref": "#/$defs/ReleaseRegression" }
   },
   "$defs": {
+    "ReleaseRegression": {
+      "title": "ReleaseRegression",
+      "description": "疑似版本回归（契约 2.72.0，ADR 0217）：事件第一次发生后 24 小时内，开始前 20 分钟根因组件的版本没有变化的发生至少 3 次，并且经过了至少 2 个版本。不成立、根因组件没有版本标签、降级通道与契约 2.72.0 之前的报告没有这个字段",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_release", "releases", "occurrences", "first_at", "last_at"],
+      "properties": {
+        "first_release": {
+          "type": "string",
+          "minLength": 1,
+          "description": "第一次计入的发生所在的版本（根因组件版本标签的取值）：回归在这个版本或更早引入"
+        },
+        "releases": {
+          "type": "array",
+          "description": "计入的发生经过的版本，按第一次出现的先后排列，至少两个",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "occurrences": { "type": "integer", "minimum": 3, "description": "计入的发生次数" },
+        "first_at": { "$ref": "common.schema.json#/$defs/Timestamp" },
+        "last_at": { "$ref": "common.schema.json#/$defs/Timestamp" }
+      }
+    },
     "RuleConclusion": {
       "title": "RuleConclusion",
       "type": "object",

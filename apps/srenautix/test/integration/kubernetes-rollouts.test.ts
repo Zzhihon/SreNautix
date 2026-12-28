@@ -1,7 +1,7 @@
 import type { Alert, ChangeEvent, TopologyEdge, TopologyNode } from '@srenautix/contract';
 import { computeIncidents, DEFAULT_RCA_PARAMS, TopologyGraph } from '@srenautix/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { kubernetesRollouts } from '../../src/changes/kubernetes.js';
+import { kubernetesRollouts, releaseHistory } from '../../src/changes/kubernetes.js';
 import { migrateExpand } from '../../src/kernel/store/migrate.js';
 import { storeTrack } from '../../src/kernel/store/migrations.js';
 import { topologyTrack } from '../../src/topology/migrations.js';
@@ -303,5 +303,38 @@ describe('从拓扑事件推导 Kubernetes 发布', () => {
         groupWithinMs: 2 * 60_000,
       }),
     ).toEqual([]);
+  });
+});
+
+describe('根因组件的版本历史（ADR 0217）', () => {
+  const API = 'Deployment:shop/api';
+  const span = (from: number, to: number | null, release: string | null) => ({
+    from: at(from).getTime(),
+    to: to === null ? null : at(to).getTime(),
+    release,
+  });
+
+  it('按拓扑事件的顺序给出每一段的版本标签取值，只取与时间范围相交的段', async () => {
+    expect(await releaseHistory(db.server, C, API, at(5), at(60), ['release-id'])).toEqual([
+      span(0, 10, 'r1'),
+      span(10, 40, 'r2'),
+      span(40, null, 'r1'),
+    ]);
+    expect(await releaseHistory(db.server, C, API, at(15), at(30), ['release-id'])).toEqual([span(10, 40, 'r2')]);
+    // 别的集群里同名的工作负载不算
+    expect((await releaseHistory(db.server, 'nowhere', API, at(5), at(60), ['release-id'])).length).toBe(0);
+  });
+
+  it('无关标签的变化也是一段，版本不变；没有版本标签的节点为 null；多个版本标签按配置的顺序连接', async () => {
+    expect(await releaseHistory(db.server, C, 'Deployment:shop/web', at(5), at(60), ['release-id'])).toEqual([
+      span(0, 11, 'r1'),
+      span(11, null, 'r1'),
+    ]);
+    expect(await releaseHistory(db.server, C, 'ReplicaSet:shop/api-aaa', at(5), at(60), ['release-id'])).toEqual([
+      span(0, null, null),
+    ]);
+    expect(
+      (await releaseHistory(db.server, C, 'Deployment:shop/web', at(12), at(13), ['team', 'release-id']))[0]!.release,
+    ).toBe('b r1');
   });
 });

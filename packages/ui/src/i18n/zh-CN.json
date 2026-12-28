@@ -337,6 +337,7 @@
   "verdict.stage_a.rule_action": "{root} 有动作明确的规则提议。",
   "verdict.stage_a.critical_ambiguous": "critical 事件，根因在 {root} 和其他候选之间有歧义，需要升级。",
   "verdict.stage_a.observability_blind": "至少一半证据卡没有数据，观测失明，需要升级。",
+  "verdict.stage_a.release_regression": "{root} 的同一症状在不同版本上反复发生，疑似版本回归，需要升级。",
   "verdict.stage_a.default": "根因候选 {root}，确定性证据不足以给出处置判断。",
   "verdict.researching": "模型研判中：{step}",
   "verdict.researched_ago": "研判于 {ago}",

@@ -15,4 +15,5 @@ export * from './converge.js';
 export * from './change-grade.js';
 export * from './rank.js';
 export * from './incidents.js';
+export * from './release-regression.js';
 export * from './fingerprint.js';

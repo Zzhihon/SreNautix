@@ -110,6 +110,7 @@ const ENUMS: Record<string, readonly string[]> = {
     'rule_action',
     'critical_ambiguous',
     'observability_blind',
+    'release_regression',
     'default',
   ],
   condition: Object.keys(CONDITION_SEVERITY),

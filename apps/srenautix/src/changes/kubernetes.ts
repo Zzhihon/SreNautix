@@ -1,4 +1,5 @@
 import type { ChangeEvent, TopologyNode } from '@srenautix/contract';
+import type { ReleaseSpan } from '@srenautix/core';
 import type { Queryable } from '../kernel/store/pool.js';
 
 // 从拓扑事件推导 Kubernetes 的发布变更（ADR 0104）：不需要额外的集成，informer 与 reader 写入的拓扑事件里
@@ -571,4 +572,33 @@ export async function kubernetesRollouts(
       argoApplications: apps,
     },
   );
+}
+
+/**
+ * 组件（工作负载节点）在 [from, to] 内的版本历史（ADR 0217）：节点每个版本的版本标签取值，按 revisionLabels 的顺序用空格
+ * 连接，没有任何版本标签时为 null。与发布推导用同一组标签（ADR 0104），只读这一个节点的拓扑事件
+ */
+export async function releaseHistory(
+  q: Queryable,
+  clusterId: string,
+  key: string,
+  from: Date,
+  to: Date,
+  revisionLabels: readonly string[],
+): Promise<ReleaseSpan[]> {
+  const r = await q.query<{ valid_from: Date; valid_to: Date | null; body: TopologyNode }>(
+    `SELECT valid_from, valid_to, body FROM server.topology_events
+      WHERE cluster_id = $1 AND item = 'node' AND key = $2 AND op = 'node_upsert'
+        AND valid_from <= $4 AND (valid_to IS NULL OR valid_to > $3)
+      ORDER BY seq`,
+    [clusterId, key, from, to],
+  );
+  return r.rows.map((x) => {
+    const values = revisionLabels.flatMap((k) => (x.body.labels?.[k] ? [x.body.labels[k]!] : []));
+    return {
+      from: x.valid_from.getTime(),
+      to: x.valid_to === null ? null : x.valid_to.getTime(),
+      release: values.length ? values.join(' ') : null,
+    };
+  });
 }
