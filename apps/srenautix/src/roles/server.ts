@@ -580,6 +580,7 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
       severities: c.notify.severities,
       resolvedRetentionMs: parseDuration('notify.resolved_retention', c.notify.resolved_retention),
       businessImpactAlerts: c.notify.business_impact_alerts,
+      wakeupAlerts: c.notify.p0_wakeup.alerts,
     },
     proposals,
     reports,

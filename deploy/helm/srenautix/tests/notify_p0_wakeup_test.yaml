@@ -42,6 +42,20 @@ tests:
           path: 'data["config.yaml"]'
           pattern: '(?m)^  p0_wakeup:\n    after: 5m\n    enabled: true\n    max_repeats: 4\n    repeat_interval: 10m\n    telegram_ping: true\n    webhooks:\n    - bearer_token_file: /etc/srenautix/secrets/channels/bark-token\n      format: bark\n      name: bark-oncall\n      timeout: 8s\n      url_file: /etc/srenautix/secrets/channels/bark-url$'
 
+  - it: 给出 alerts 时写入唤醒名单
+    set:
+      profile: observe
+      notifyP0Wakeup:
+        enabled: true
+        alerts:
+          - labels: {alertname: [CCHPGatewayServerErrorsHigh]}
+    template: templates/role-resources.yaml
+    documentSelector: {path: metadata.name, value: t-srenautix-server-config}
+    asserts:
+      - matchRegex:
+          path: 'data["config.yaml"]'
+          pattern: '(?m)^  p0_wakeup:\n    after: 5m\n    alerts:\n    - labels:\n        alertname:\n        - CCHPGatewayServerErrorsHigh\n    enabled: true$'
+
   - it: 启用但关闭 telegramPing 且未配置 webhooks 时校验失败
     set:
       profile: observe

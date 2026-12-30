@@ -482,6 +482,9 @@ notify:
     {{- end }}
     max_repeats: {{ int .maxRepeats }}
     telegram_ping: {{ .telegramPing }}
+    {{- with .alerts }}
+    alerts: {{ toJson . }}
+    {{- end }}
     {{- if .webhooks }}
     webhooks:
       {{- range $w := .webhooks }}

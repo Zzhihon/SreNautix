@@ -160,10 +160,11 @@ export const DEFAULT_P0_WAKEUP = {
   max_repeats: 3,
   telegram_ping: true,
   webhooks: [] as WakeupWebhookConfig[],
+  alerts: [] as AlertMatcher[],
 };
 
 /**
- * P0 业务影响事件的升级唤醒（未认领且未恢复的 business_impact 事件）：
+ * P0 业务影响事件的升级唤醒（未认领，并且有触发中的 alerts 或 business_impact 告警的事件）：
  * 超过 after 后响铃回复 Telegram 原消息（disable_notification: false）和/或调用外部升级 webhook，
  * 按 repeat_interval 冷却、最多 max_repeats 次，一旦认领或恢复立即停止。默认关闭。
  */
@@ -175,6 +176,8 @@ export const p0WakeupConfig = z
     max_repeats: z.number().int().min(1).max(20).default(3),
     telegram_ping: z.boolean().default(true),
     webhooks: z.array(wakeupWebhook).default([]),
+    // 只有命中这里任一项的触发中告警才唤醒（ADR 0218）；为空时沿用 notify.business_impact_alerts
+    alerts: z.array(alertMatcher).default([]),
   })
   .strict();
 

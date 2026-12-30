@@ -279,6 +279,9 @@ notifyP0Wakeup:
   repeatInterval: ""
   maxRepeats: 3
   telegramPing: true
+  # 哪些告警需要反复提醒：[{labels: {alertname: [...]}, exclude_labels: {...}}]，满足任一项即唤醒，正文写命中的告警。
+  # 为空时沿用 notify.business_impact_alerts（通常宽得多，还用于研判与汇总）
+  alerts: []
   # 每项：{name, url | urlFile, format: generic|bark|ntfy|feishu|dingtalk, bearerTokenFile?, headers?, timeout?}
   webhooks: []
 

@@ -6,6 +6,13 @@ import type { ExternalWindowStats } from './external.js';
  * 渠道适配器（channels/telegram、channels/feishu）只负责渲染、投递、回调校验，回调经 NotifyActions 交回 server。
  */
 
+/** 触发 P0 唤醒的一条告警 */
+export interface WakeupAlert {
+  /** 告警的 summary，没有时为告警名 */
+  text: string;
+  since: Date;
+}
+
 /** 一个事件当前应当呈现的消息。 */
 export interface DesiredIncidentMessage {
   incidentId: string;
@@ -36,8 +43,11 @@ export interface DesiredIncidentMessage {
    * 交给其他系统通知（ADR 0210）。都不推送新消息；已经有消息的事件照常编辑。省略或 null 时照常推送
    */
   withheld?: 'planned_retirement' | 'external_handoff' | null;
-  /** 事件当前是否有触发中的业务影响告警（命中 notify.business_impact_alerts，ADR 0166） */
-  businessImpact?: boolean;
+  /**
+   * 需要 P0 唤醒的触发中告警（ADR 0218），最早触发的在前：唤醒正文写它们，不写事件标题。事件标题取根因对象，
+   * 一个事件里可能先有不紧急的告警。空数组或省略时不唤醒
+   */
+  wakeupAlerts?: WakeupAlert[];
   /** 事件是否已被认领（ADR 0195）；已被认领时 P0 升级唤醒立即停止 */
   claimed?: boolean;
 }

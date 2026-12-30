@@ -25,11 +25,22 @@ import {
 } from './compose.js';
 import { impactLine, type Classification, type ExternalRoots, type ExternalWindowStats } from './external.js';
 import type { LinkSettings } from './links.js';
-import type { DesiredIncidentMessage, FirstMessage, MessageSource, WithheldIncident } from './ports.js';
+import type { DesiredIncidentMessage, FirstMessage, MessageSource, WakeupAlert, WithheldIncident } from './ports.js';
 import { currentClaims } from '../incident/claims.js';
 import { componentNames, incidentComponentKeys } from '../incident/names.js';
 import { incidentOnsetMs, incidentOrigin } from '../incident/onset.js';
 import { researchRoots, type OwnerLookup } from '../incident/research-root.js';
+
+/** 触发中、命中匹配器的告警，最早触发的在前（ADR 0218）；没有匹配器时为空 */
+export function firingWakeupAlerts(
+  alerts: readonly Pick<Alert, 'alertname' | 'annotations' | 'labels' | 'starts_at' | 'status'>[],
+  matchers: readonly AlertMatcher[],
+): WakeupAlert[] {
+  return alerts
+    .filter((a) => a.status === 'firing' && isBusinessImpact(a.labels, matchers))
+    .map((a) => ({ text: a.annotations.summary?.trim() || a.alertname, since: new Date(a.starts_at) }))
+    .sort((a, b) => a.since.getTime() - b.since.getTime());
+}
 
 export interface SourceSettings {
   prefix: string;
@@ -38,6 +49,8 @@ export interface SourceSettings {
   resolvedRetentionMs: number;
   /** 业务影响告警（notify.business_impact_alerts，ADR 0159、0166）；不给出时不记录首条消息时延 */
   businessImpactAlerts?: readonly AlertMatcher[];
+  /** 需要 P0 唤醒的告警（notify.p0_wakeup.alerts，ADR 0218）；为空或不给出时用 businessImpactAlerts */
+  wakeupAlerts?: readonly AlertMatcher[];
 }
 
 /** 一个事件与它最新的阶段 A 报告；还没有报告时 report 为 null，missing 为阶段 A 没有生成的原因 */
@@ -381,9 +394,7 @@ export class PgMessageSource implements MessageSource {
           : input,
       );
       const handoff = !!c?.external && !!this.external?.s.handoff;
-      const matchers = this.s.businessImpactAlerts ?? [];
-      const businessImpact =
-        matchers.length > 0 && input.alerts.some((a) => a.status === 'firing' && isBusinessImpact(a.labels, matchers));
+      const wakeup = this.s.wakeupAlerts?.length ? this.s.wakeupAlerts : (this.s.businessImpactAlerts ?? []);
       return {
         ...(c?.external && !c.impact.length && !handoff ? { digest: 'external' as const } : {}),
         // 全部告警由计划内的退役解释（ADR 0167），或外部上游交给其他系统通知（ADR 0210）：不推送新消息
@@ -404,7 +415,7 @@ export class PgMessageSource implements MessageSource {
         targets,
         language,
         timeZone: input.timeZone,
-        businessImpact,
+        wakeupAlerts: firingWakeupAlerts(input.alerts, wakeup),
         claimed: input.claim !== null,
       };
     });

@@ -7,6 +7,7 @@ import { ServerMetrics } from '../../src/kernel/metrics.js';
 import type { ChannelAdapter, ChatTarget, Language } from '../../src/notify/channel.js';
 import { p0WakeupConfig } from '../../src/notify/config.js';
 import type { DesiredIncidentMessage } from '../../src/notify/ports.js';
+import { firingWakeupAlerts } from '../../src/notify/source.js';
 import { ChannelLimiter } from '../../src/notify/ratelimit.js';
 import {
   buildWebhookRequest,
@@ -49,7 +50,7 @@ function makeIncident(over: Partial<DesiredIncidentMessage> & { version?: number
     endedAt: null,
     lane: 'urgent',
     language: 'zh',
-    businessImpact: true,
+    wakeupAlerts: [{ text: 'API 过半请求失败：5xx 占比 62%', since: new Date(T0) }],
     claimed: false,
     message: {
       incident_id: over.incidentId ?? INC_ID,
@@ -253,11 +254,88 @@ describe('P0WakeupService 行为', () => {
       now: () => now,
     });
 
-    const desired = new Map<Language, DesiredIncidentMessage[]>([['zh', [makeIncident({ businessImpact: false })]]]);
+    const desired = new Map<Language, DesiredIncidentMessage[]>([['zh', [makeIncident({ wakeupAlerts: [] })]]]);
     const woken = await svc.evaluateOnce(desired);
     expect(woken).toEqual([]);
     expect(tg.sent).toHaveLength(0);
     expect(webhookCalls).toHaveLength(0);
+  });
+
+  it('正文写触发唤醒的告警与它自己的持续时间，不用事件标题冒充', async () => {
+    const { adapter, sent } = makeFakeTelegram();
+    // 事件一小时前因为配置漂移开始，5xx 告警刚触发
+    const since = new Date(T0 + 60 * 60_000);
+    const incident = makeIncident({
+      wakeupAlerts: [
+        { text: 'API 过半请求失败：5xx 占比 62%', since },
+        { text: '公网入口探测失败', since },
+      ],
+    });
+    incident.message.title = 'Application argocd/release-workflows · 3 条告警';
+    let now = since.getTime() + 60_000;
+    const service = new P0WakeupService({
+      config: p0WakeupConfig.parse({ enabled: true, after: '5m' }),
+      store: new MemoryWakeupStore(),
+      metrics: new ServerMetrics('server', false),
+      prefix: '',
+      consoleUrl: null,
+      telegram: { adapter, limiter: new ChannelLimiter(adapter.limits, now) },
+      webhooks: [],
+      now: () => now,
+    });
+    const desired = new Map<Language, DesiredIncidentMessage[]>([['zh', [incident]]]);
+    expect(await service.evaluateOnce(desired)).toEqual([]);
+    now = since.getTime() + 6 * 60_000;
+    expect(await service.evaluateOnce(desired)).toEqual([INC_ID]);
+    expect(sent[0]!.text).toContain('[P0 唤醒 #1/3] API 过半请求失败：5xx 占比 62%（另有 1 条）');
+    expect(sent[0]!.text).toContain('已持续 6 分钟');
+    expect(sent[0]!.text).toContain('所属事件：Application argocd/release-workflows');
+  });
+
+  it('唤醒告警恢复后停止，同一事件里再次触发时重新等待并唤醒', async () => {
+    const { adapter, sent } = makeFakeTelegram();
+    let now = T0;
+    const service = new P0WakeupService({
+      config: p0WakeupConfig.parse({ enabled: true, after: '5m', repeat_interval: '30m' }),
+      store: new MemoryWakeupStore(),
+      metrics: new ServerMetrics('server', false),
+      prefix: '',
+      consoleUrl: null,
+      telegram: { adapter, limiter: new ChannelLimiter(adapter.limits, now) },
+      webhooks: [],
+      now: () => now,
+    });
+    const at = async (minute: number, since: number | null) => {
+      now = T0 + minute * 60_000;
+      const wakeupAlerts = since === null ? [] : [{ text: '5xx', since: new Date(T0 + since * 60_000) }];
+      return service.evaluateOnce(new Map([['zh', [makeIncident({ wakeupAlerts })]]]));
+    };
+    expect(await at(5, 0)).toEqual([INC_ID]);
+    expect(await at(8, null)).toEqual([]);
+    // 再次触发：5 分钟到了，但离上次提醒不足 repeat_interval
+    expect(await at(20, 12)).toEqual([]);
+    expect(await at(35, 12)).toEqual([INC_ID]);
+    expect(sent.map((s) => s.text.split('\n')[0])).toEqual(['🔔 [P0 唤醒 #1/3] 5xx', '🔔 [P0 唤醒 #1/3] 5xx']);
+  });
+
+  it('只有命中名单的触发中告警才唤醒', () => {
+    const alert = (alertname: string, status: 'firing' | 'resolved', starts_at: string) => ({
+      alertname,
+      status,
+      starts_at,
+      labels: { alertname, severity: 'critical', layer: 'L2' },
+      annotations: { summary: `${alertname} 摘要` },
+    });
+    const alerts = [
+      alert('KubeStatefulSetRolloutStuck', 'firing', '2026-12-25T05:00:00Z'),
+      alert('CCHPGatewayServerErrorsHigh', 'firing', '2026-12-25T05:10:00Z'),
+      alert('PublicEndpointProbeFailed', 'resolved', '2026-12-25T05:01:00Z'),
+    ];
+    const list = p0WakeupConfig.parse({
+      alerts: [{ labels: { alertname: ['CCHPGatewayServerErrorsHigh', 'PublicEndpointProbeFailed'] } }],
+    }).alerts;
+    expect(firingWakeupAlerts(alerts, list).map((a) => a.text)).toEqual(['CCHPGatewayServerErrorsHigh 摘要']);
+    expect(firingWakeupAlerts(alerts, [])).toEqual([]);
   });
 
   it('未认领业务影响事件超过 after 后响铃回复 Telegram 并触发 webhook，遵守冷却与 max_repeats', async () => {

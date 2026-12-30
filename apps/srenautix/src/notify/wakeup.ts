@@ -21,6 +21,8 @@ export interface WakeupStore {
   get(incidentId: string): Promise<WakeupStateRow | null>;
   ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow>;
   recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void>;
+  /** 告警恢复后再次触发：次数清零、重新等待；保留上次发送时间，间隔仍按 repeat_interval */
+  rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void>;
   markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void>;
 }
 
@@ -99,6 +101,15 @@ export class PgWakeupStore implements WakeupStore {
       [incidentId, incidentVersion, reason, now],
     );
   }
+
+  async rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE server.notify_p0_wakeups
+          SET attempts = 0, stopped_reason = NULL, stopped_at = NULL, created_at = $3, updated_at = $3
+        WHERE incident_id = $1 AND incident_version = $2`,
+      [incidentId, incidentVersion, now],
+    );
+  }
 }
 
 /** 内存实现的唤醒状态存储（用于单元测试） */
@@ -133,6 +144,16 @@ export class MemoryWakeupStore implements WakeupStore {
     if (prev && prev.incidentVersion === incidentVersion) {
       prev.attempts = attempts;
       prev.lastSentAt = now;
+    }
+  }
+
+  async rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void> {
+    const prev = this.rows.get(incidentId);
+    if (prev && prev.incidentVersion === incidentVersion) {
+      prev.attempts = 0;
+      prev.stoppedReason = null;
+      prev.stoppedAt = null;
+      prev.createdAt = now;
     }
   }
 
@@ -358,10 +379,13 @@ function formatWakeupText(
   lang: Language,
 ): { title: string; body: string; telegramText: string; buttonLabel: string } {
   const head = prefix ? `${prefix} ` : '';
+  const alerts = d.wakeupAlerts ?? [];
+  const what = alerts[0]?.text ?? d.message.title;
+  const more = alerts.length - 1;
   const dur = formatDurationHuman(elapsedMs, lang);
   if (lang === 'en') {
-    const title = `${head}[P0 Wake-up #${attempt}/${maxRepeats}] ${d.message.title}`;
-    const body = `Business-impact incident (${d.label}) remains unclaimed and firing for ${dur}.`;
+    const title = `${head}[P0 Wake-up #${attempt}/${maxRepeats}] ${what}${more > 0 ? ` (+${more} more)` : ''}`;
+    const body = `Firing for ${dur}, unclaimed. Incident: ${d.message.title}`;
     return {
       title,
       body,
@@ -369,8 +393,8 @@ function formatWakeupText(
       buttonLabel: 'Open incident',
     };
   }
-  const title = `${head}[P0 唤醒 #${attempt}/${maxRepeats}] ${d.message.title}`;
-  const body = `业务影响事件（${d.label}）持续 ${dur} 仍未认领且未恢复。`;
+  const title = `${head}[P0 唤醒 #${attempt}/${maxRepeats}] ${what}${more > 0 ? `（另有 ${more} 条）` : ''}`;
+  const body = `已持续 ${dur}，仍未恢复、无人认领。所属事件：${d.message.title}`;
   return {
     title,
     body,
@@ -381,7 +405,7 @@ function formatWakeupText(
 
 /**
  * P0 业务影响事件升级唤醒服务：
- * 监控触发中且未认领的 business_impact 事件，超过 after 后按 repeat_interval 间隔最多提醒 max_repeats 次，
+ * 监控未认领、并且有触发中的唤醒告警（wakeupAlerts，ADR 0218）的事件，超过 after 后按 repeat_interval 间隔最多提醒 max_repeats 次，
  * 支持响铃回复 Telegram 原消息（disable_notification: false）与外部升级 webhook，任一目标失败只记日志与指标，
  * 不影响主通知链路；一旦事件被认领或恢复立即停止。
  */
@@ -446,8 +470,9 @@ export class P0WakeupService {
     for (const [incidentId, langMap] of byIncident) {
       const primary = langMap.get('zh') ?? langMap.values().next().value!;
       const version = primary.message.incident_version;
+      const since = primary.wakeupAlerts?.[0]?.since;
       const eligible =
-        primary.businessImpact === true &&
+        since !== undefined &&
         primary.state === 'firing' &&
         !primary.claimed &&
         !primary.withheld &&
@@ -463,30 +488,30 @@ export class P0WakeupService {
         continue;
       }
 
-      const state = await this.deps.store.ensure(incidentId, version, nowDate);
+      let state = await this.deps.store.ensure(incidentId, version, nowDate);
+      if (state.stoppedReason !== null && state.stoppedReason !== 'claimed') {
+        await this.deps.store.rearm(incidentId, version, nowDate);
+        state = { ...state, attempts: 0, stoppedReason: null, stoppedAt: null, createdAt: nowDate };
+      }
       if (state.stoppedReason !== null || state.attempts >= this.maxRepeats) {
         continue;
       }
 
       const chatRefs = telegramMessages.get(incidentId) ?? [];
       const earliestDelivered = earliestDeliveredMs(chatRefs);
+      // 从唤醒告警自己触发时算起：事件可能早就因为不紧急的告警开着
+      const sinceMs = since.getTime();
       const anchorMs =
-        version > 1
-          ? state.createdAt.getTime()
-          : earliestDelivered !== null
-            ? Math.max(primary.firstFiringAt.getTime(), earliestDelivered)
-            : primary.firstFiringAt.getTime();
+        version > 1 ? Math.max(sinceMs, state.createdAt.getTime()) : Math.max(sinceMs, earliestDelivered ?? sinceMs);
 
-      const due =
-        state.attempts === 0
-          ? nowMs - anchorMs >= this.afterMs
-          : state.lastSentAt !== null && nowMs - state.lastSentAt.getTime() >= this.repeatIntervalMs;
+      const cooled = state.lastSentAt === null || nowMs - state.lastSentAt.getTime() >= this.repeatIntervalMs;
+      const due = cooled && (state.attempts > 0 || nowMs - anchorMs >= this.afterMs);
       if (!due) {
         continue;
       }
 
       const nextAttempt = state.attempts + 1;
-      const elapsedMs = Math.max(0, nowMs - primary.firstFiringAt.getTime());
+      const elapsedMs = Math.max(0, nowMs - sinceMs);
       const incidentUrl = this.deps.consoleUrl
         ? `${this.deps.consoleUrl.replace(/\/+$/, '')}/incidents/${encodeURIComponent(incidentId)}`
         : null;
