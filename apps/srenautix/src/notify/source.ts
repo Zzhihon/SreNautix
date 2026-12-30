@@ -49,7 +49,7 @@ export interface SourceSettings {
   resolvedRetentionMs: number;
   /** 业务影响告警（notify.business_impact_alerts，ADR 0159、0166）；不给出时不记录首条消息时延 */
   businessImpactAlerts?: readonly AlertMatcher[];
-  /** 需要 P0 唤醒的告警（notify.p0_wakeup.alerts，ADR 0218）；为空或不给出时用 businessImpactAlerts */
+  /** 需要 P0 唤醒的告警（p0WakeupAlerts，ADR 0218）；没有启用唤醒时为空 */
   wakeupAlerts?: readonly AlertMatcher[];
 }
 
@@ -394,7 +394,6 @@ export class PgMessageSource implements MessageSource {
           : input,
       );
       const handoff = !!c?.external && !!this.external?.s.handoff;
-      const wakeup = this.s.wakeupAlerts?.length ? this.s.wakeupAlerts : (this.s.businessImpactAlerts ?? []);
       return {
         ...(c?.external && !c.impact.length && !handoff ? { digest: 'external' as const } : {}),
         // 全部告警由计划内的退役解释（ADR 0167），或外部上游交给其他系统通知（ADR 0210）：不推送新消息
@@ -415,7 +414,7 @@ export class PgMessageSource implements MessageSource {
         targets,
         language,
         timeZone: input.timeZone,
-        wakeupAlerts: firingWakeupAlerts(input.alerts, wakeup),
+        wakeupAlerts: firingWakeupAlerts(input.alerts, this.s.wakeupAlerts ?? []),
         claimed: input.claim !== null,
       };
     });

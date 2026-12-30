@@ -480,6 +480,9 @@ notify:
     {{- with .repeatInterval }}
     repeat_interval: {{ . }}
     {{- end }}
+    {{- with .repeatIntervals }}
+    repeat_intervals: {{ toJson . }}
+    {{- end }}
     max_repeats: {{ int .maxRepeats }}
     telegram_ping: {{ .telegramPing }}
     {{- with .alerts }}

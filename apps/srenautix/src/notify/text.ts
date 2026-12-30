@@ -194,6 +194,20 @@ export function span(l: Language, from: Date, to: Date): string {
 }
 
 /**
+ * P0 告警触发中时消息最前面的几行（ADR 0218）：一行紧急标识，随后是告警（最多 3 条）。认领后标识改为处理中；
+ * 告警恢复后没有这几行
+ */
+export function p0Lines(l: Language, d: DesiredIncidentMessage): { alarm: string; alerts: string[] } | null {
+  if (d.state !== 'firing' || d.withheld || !d.wakeupAlerts?.length) {
+    return null;
+  }
+  const alarm = d.claimed
+    ? { zh: 'P0 紧急 · 处理中', en: 'P0 URGENT · BEING HANDLED' }
+    : { zh: 'P0 紧急 · 立即处理', en: 'P0 URGENT · ACT NOW' };
+  return { alarm: alarm[l], alerts: d.wakeupAlerts.slice(0, 3).map((a) => clip(oneLine(a.text), 200)) };
+}
+
+/**
  * 消息头部的状态行（ADR 0204）：恢复后写起止时刻与时长，未恢复写首次触发时刻，再接消息的处置建议（ADR 0211，
  * 例如“建议暂不处理”；恢复或合并后不写）。只取事件自身的时刻，不依赖渲染时的当前时间，同一状态重复渲染得到同一行
  */

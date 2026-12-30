@@ -47,6 +47,8 @@ tests:
       profile: observe
       notifyP0Wakeup:
         enabled: true
+        repeatIntervals: [10m, 1h]
+        maxRepeats: 5
         alerts:
           - labels: {alertname: [CCHPGatewayServerErrorsHigh]}
     template: templates/role-resources.yaml
@@ -54,7 +56,7 @@ tests:
     asserts:
       - matchRegex:
           path: 'data["config.yaml"]'
-          pattern: '(?m)^  p0_wakeup:\n    after: 5m\n    alerts:\n    - labels:\n        alertname:\n        - CCHPGatewayServerErrorsHigh\n    enabled: true$'
+          pattern: '(?m)^  p0_wakeup:\n    after: 5m\n    alerts:\n    - labels:\n        alertname:\n        - CCHPGatewayServerErrorsHigh\n    enabled: true\n    max_repeats: 5\n    repeat_intervals:\n    - 10m\n    - 1h$'
 
   - it: 启用但关闭 telegramPing 且未配置 webhooks 时校验失败
     set:

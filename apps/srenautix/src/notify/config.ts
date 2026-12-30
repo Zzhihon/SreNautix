@@ -157,6 +157,7 @@ export type WakeupWebhookConfig = z.infer<typeof wakeupWebhook>;
 export const DEFAULT_P0_WAKEUP = {
   enabled: false,
   after: '5m',
+  repeat_intervals: [] as string[],
   max_repeats: 3,
   telegram_ping: true,
   webhooks: [] as WakeupWebhookConfig[],
@@ -166,13 +167,16 @@ export const DEFAULT_P0_WAKEUP = {
 /**
  * P0 业务影响事件的升级唤醒（未认领，并且有触发中的 alerts 或 business_impact 告警的事件）：
  * 超过 after 后响铃回复 Telegram 原消息（disable_notification: false）和/或调用外部升级 webhook，
- * 按 repeat_interval 冷却、最多 max_repeats 次，一旦认领或恢复立即停止。默认关闭。
+ * 按 repeat_interval 或 repeat_intervals 冷却、24 小时内最多 max_repeats 次，一旦认领或恢复立即停止。默认关闭。
  */
 export const p0WakeupConfig = z
   .object({
     enabled: z.boolean().default(false),
     after: duration.default('5m'),
+    // 固定间隔；要逐次拉长时用 repeat_intervals：第 n 次之后等第 n 项，用完后沿用最后一项（ADR 0218）
     repeat_interval: duration.optional(),
+    repeat_intervals: z.array(duration).max(20).default([]),
+    // 一个事件 24 小时内最多提醒的次数
     max_repeats: z.number().int().min(1).max(20).default(3),
     telegram_ping: z.boolean().default(true),
     webhooks: z.array(wakeupWebhook).default([]),
@@ -183,16 +187,24 @@ export const p0WakeupConfig = z
 
 export type P0WakeupConfig = z.infer<typeof p0WakeupConfig>;
 
+/** 相邻两次唤醒的间隔，至少一项 */
+export function wakeupIntervalsMs(w: P0WakeupConfig): number[] {
+  const list = w.repeat_intervals.length ? w.repeat_intervals : [w.repeat_interval ?? w.after];
+  return list.map((d) => parseDuration('notify.p0_wakeup.repeat_intervals', d));
+}
+
 /** 校验 notify.p0_wakeup 的跨字段约束 */
 export function validateP0WakeupConfig(w: P0WakeupConfig): void {
   const afterMs = parseDuration('notify.p0_wakeup.after', w.after);
   if (afterMs > 24 * 3_600_000) {
     throw new ConfigError('notify.p0_wakeup.after 不能超过 24h');
   }
-  const repeatMs = w.repeat_interval ? parseDuration('notify.p0_wakeup.repeat_interval', w.repeat_interval) : afterMs;
-  if (w.max_repeats > 1 && (repeatMs < 1_000 || repeatMs > 24 * 3_600_000)) {
+  if (w.repeat_interval && w.repeat_intervals.length) {
+    throw new ConfigError('notify.p0_wakeup.repeat_interval 与 repeat_intervals 只能给出一个');
+  }
+  if (w.max_repeats > 1 && wakeupIntervalsMs(w).some((ms) => ms < 1_000 || ms > 24 * 3_600_000)) {
     throw new ConfigError(
-      'notify.p0_wakeup.repeat_interval（或未填时的 after）在 max_repeats > 1 时必须在 1s 与 24h 之间',
+      'notify.p0_wakeup 的 repeat_interval、repeat_intervals（或都未填时的 after）在 max_repeats > 1 时必须在 1s 与 24h 之间',
     );
   }
   const seen = new Set<string>();
@@ -241,3 +253,11 @@ export const notifyConfig = z
     p0_wakeup: DEFAULT_P0_WAKEUP,
   });
 export type NotifyConfig = z.infer<typeof notifyConfig>;
+
+/** P0 告警：启用唤醒时为 p0_wakeup.alerts，没有给出时沿用 business_impact_alerts；没有启用时为空 */
+export function p0WakeupAlerts(n: NotifyConfig): readonly AlertMatcher[] {
+  if (!n.p0_wakeup.enabled) {
+    return [];
+  }
+  return n.p0_wakeup.alerts.length ? n.p0_wakeup.alerts : n.business_impact_alerts;
+}

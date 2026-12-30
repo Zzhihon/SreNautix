@@ -3,9 +3,16 @@ import { parseDuration, parseHttpUrl, readSecretFile } from '../kernel/files.js'
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import type { ChannelAdapter, Language } from './channel.js';
-import type { P0WakeupConfig, WakeupWebhookConfig, WakeupWebhookFormat } from './config.js';
+import {
+  wakeupIntervalsMs,
+  type P0WakeupConfig,
+  type WakeupWebhookConfig,
+  type WakeupWebhookFormat,
+} from './config.js';
 import type { DesiredIncidentMessage } from './ports.js';
 import type { ChannelLimiter } from './ratelimit.js';
+import { clip, oneLine } from './text.js';
+import { escapeHtml } from '../channels/telegram/html.js';
 
 export interface WakeupStateRow {
   incidentId: string;
@@ -21,7 +28,7 @@ export interface WakeupStore {
   get(incidentId: string): Promise<WakeupStateRow | null>;
   ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow>;
   recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void>;
-  /** 告警恢复后再次触发：次数清零、重新等待；保留上次发送时间，间隔仍按 repeat_interval */
+  /** 告警恢复后再次触发：重新等待；次数与上次发送时间保留，24 小时上限跨越恢复与重开 */
   rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void>;
   markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void>;
 }
@@ -66,10 +73,6 @@ export class PgWakeupStore implements WakeupStore {
        ON CONFLICT (incident_id) DO UPDATE SET
          incident_version = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
                                  THEN excluded.incident_version ELSE server.notify_p0_wakeups.incident_version END,
-         attempts = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                         THEN 0 ELSE server.notify_p0_wakeups.attempts END,
-         last_sent_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                             THEN NULL ELSE server.notify_p0_wakeups.last_sent_at END,
          stopped_reason = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
                                THEN NULL ELSE server.notify_p0_wakeups.stopped_reason END,
          stopped_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
@@ -105,7 +108,7 @@ export class PgWakeupStore implements WakeupStore {
   async rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void> {
     await this.pool.query(
       `UPDATE server.notify_p0_wakeups
-          SET attempts = 0, stopped_reason = NULL, stopped_at = NULL, created_at = $3, updated_at = $3
+          SET stopped_reason = NULL, stopped_at = NULL, created_at = $3, updated_at = $3
         WHERE incident_id = $1 AND incident_version = $2`,
       [incidentId, incidentVersion, now],
     );
@@ -129,8 +132,8 @@ export class MemoryWakeupStore implements WakeupStore {
     const fresh: WakeupStateRow = {
       incidentId,
       incidentVersion,
-      attempts: 0,
-      lastSentAt: null,
+      attempts: prev?.attempts ?? 0,
+      lastSentAt: prev?.lastSentAt ?? null,
       stoppedReason: null,
       stoppedAt: null,
       createdAt: now,
@@ -150,7 +153,6 @@ export class MemoryWakeupStore implements WakeupStore {
   async rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void> {
     const prev = this.rows.get(incidentId);
     if (prev && prev.incidentVersion === incidentVersion) {
-      prev.attempts = 0;
       prev.stoppedReason = null;
       prev.stoppedAt = null;
       prev.createdAt = now;
@@ -370,49 +372,81 @@ function formatDurationHuman(ms: number, lang: Language): string {
   return remMins > 0 ? `${hours} 小时 ${remMins} 分钟` : `${hours} 小时`;
 }
 
+const DAY_MS = 24 * 3_600_000;
+
+interface WakeupText {
+  title: string;
+  body: string;
+  /** Telegram 的 HTML 文本 */
+  html: string;
+  buttonLabel: string;
+}
+
+/** 先写用户受到什么影响、已经多久、要做什么；事件与次数放在最后 */
 function formatWakeupText(
   d: DesiredIncidentMessage,
   attempt: number,
   maxRepeats: number,
   elapsedMs: number,
+  nextMs: number | null,
   prefix: string,
   lang: Language,
-): { title: string; body: string; telegramText: string; buttonLabel: string } {
+): WakeupText {
   const head = prefix ? `${prefix} ` : '';
-  const alerts = d.wakeupAlerts ?? [];
-  const what = alerts[0]?.text ?? d.message.title;
-  const more = alerts.length - 1;
+  const [first, ...rest] = (d.wakeupAlerts ?? []).map((a) => clip(oneLine(a.text), 200));
+  const what = first ?? d.message.title;
+  const others = rest.slice(0, 3);
   const dur = formatDurationHuman(elapsedMs, lang);
-  if (lang === 'en') {
-    const title = `${head}[P0 Wake-up #${attempt}/${maxRepeats}] ${what}${more > 0 ? ` (+${more} more)` : ''}`;
-    const body = `Firing for ${dur}, unclaimed. Incident: ${d.message.title}`;
-    return {
-      title,
-      body,
-      telegramText: `🔔 ${title}\n${body}\nClaim the incident in chat or console to stop reminders.`,
-      buttonLabel: 'Open incident',
-    };
-  }
-  const title = `${head}[P0 唤醒 #${attempt}/${maxRepeats}] ${what}${more > 0 ? `（另有 ${more} 条）` : ''}`;
-  const body = `已持续 ${dur}，仍未恢复、无人认领。所属事件：${d.message.title}`;
+  const next = nextMs === null ? null : formatDurationHuman(nextMs, lang);
+  const incident = clip(oneLine(d.message.title), 200);
+  const s =
+    lang === 'en'
+      ? {
+          alarm: 'P0 URGENT · ACT NOW',
+          status: `Down for ${dur} · nobody has claimed it`,
+          action: "Tap “I'll take it” on the message above to claim it and stop these reminders.",
+          foot: `Reminder ${attempt}/${maxRepeats} · ${next ? `next in ${next}` : 'last one within 24 hours'}`,
+          incident: `Incident: ${incident}`,
+          button: '🚨 Open incident now',
+        }
+      : {
+          alarm: 'P0 紧急 · 立即处理',
+          status: `已持续 ${dur} · 无人认领`,
+          action: '请在上面的原消息点「我来处理」，认领后停止提醒。',
+          foot: `第 ${attempt}/${maxRepeats} 次提醒 · ${next ? `${next}后再次提醒` : '24 小时内最后一次'}`,
+          incident: `所属事件：${incident}`,
+          button: '🚨 立即查看事件',
+        };
+  const html = [
+    `🚨🚨🚨 <b>${escapeHtml(`${head}${s.alarm}`)}</b> 🚨🚨🚨`,
+    '',
+    `<b>${escapeHtml(what)}</b>`,
+    ...others.map((o) => `• ${escapeHtml(o)}`),
+    '',
+    `⏱ <b>${escapeHtml(s.status)}</b>`,
+    `👉 ${escapeHtml(s.action)}`,
+    '',
+    escapeHtml(s.foot),
+    escapeHtml(s.incident),
+  ].join('\n');
   return {
-    title,
-    body,
-    telegramText: `🔔 ${title}\n${body}\n点击原消息「我来处理」或在控制台认领以停止提醒。`,
-    buttonLabel: '查看事件',
+    title: `🚨 ${head}${s.alarm}${lang === 'en' ? ': ' : '：'}${what}`,
+    body: [...others, s.status, s.foot, s.incident].join('\n'),
+    html,
+    buttonLabel: s.button,
   };
 }
 
 /**
  * P0 业务影响事件升级唤醒服务：
- * 监控未认领、并且有触发中的唤醒告警（wakeupAlerts，ADR 0218）的事件，超过 after 后按 repeat_interval 间隔最多提醒 max_repeats 次，
+ * 监控未认领、并且有触发中的唤醒告警（wakeupAlerts，ADR 0218）的事件，超过 after 后按 intervalsMs 逐次拉长间隔，24 小时内最多提醒 max_repeats 次，
  * 支持响铃回复 Telegram 原消息（disable_notification: false）与外部升级 webhook，任一目标失败只记日志与指标，
  * 不影响主通知链路；一旦事件被认领或恢复立即停止。
  */
 export class P0WakeupService {
   readonly enabled: boolean;
   readonly afterMs: number;
-  readonly repeatIntervalMs: number;
+  readonly intervalsMs: readonly number[];
   readonly maxRepeats: number;
   readonly defaultLanguage: Language = 'zh';
   private readonly now: () => number;
@@ -421,9 +455,7 @@ export class P0WakeupService {
   constructor(private readonly deps: P0WakeupDeps) {
     this.enabled = deps.config.enabled;
     this.afterMs = parseDuration('notify.p0_wakeup.after', deps.config.after);
-    this.repeatIntervalMs = deps.config.repeat_interval
-      ? parseDuration('notify.p0_wakeup.repeat_interval', deps.config.repeat_interval)
-      : this.afterMs;
+    this.intervalsMs = wakeupIntervalsMs(deps.config);
     this.maxRepeats = deps.config.max_repeats;
     this.now = deps.now ?? Date.now;
     this.fetchImpl = deps.fetchImpl ?? fetch;
@@ -491,9 +523,12 @@ export class P0WakeupService {
       let state = await this.deps.store.ensure(incidentId, version, nowDate);
       if (state.stoppedReason !== null && state.stoppedReason !== 'claimed') {
         await this.deps.store.rearm(incidentId, version, nowDate);
-        state = { ...state, attempts: 0, stoppedReason: null, stoppedAt: null, createdAt: nowDate };
+        state = { ...state, stoppedReason: null, stoppedAt: null, createdAt: nowDate };
       }
-      if (state.stoppedReason !== null || state.attempts >= this.maxRepeats) {
+      const lastMs = state.lastSentAt?.getTime() ?? null;
+      // 上次提醒之后满 24 小时，次数重新计
+      const attempts = lastMs !== null && nowMs - lastMs < DAY_MS ? state.attempts : 0;
+      if (state.stoppedReason !== null || attempts >= this.maxRepeats) {
         continue;
       }
 
@@ -504,13 +539,16 @@ export class P0WakeupService {
       const anchorMs =
         version > 1 ? Math.max(sinceMs, state.createdAt.getTime()) : Math.max(sinceMs, earliestDelivered ?? sinceMs);
 
-      const cooled = state.lastSentAt === null || nowMs - state.lastSentAt.getTime() >= this.repeatIntervalMs;
-      const due = cooled && (state.attempts > 0 || nowMs - anchorMs >= this.afterMs);
+      // 恢复后再次触发、或事件重开之后还没有提醒过时，按首次等待，与上次提醒至少隔第一项间隔
+      const continued = lastMs !== null && attempts > 0 && lastMs >= state.createdAt.getTime();
+      const due = continued
+        ? nowMs - lastMs >= this.intervalAfter(attempts)
+        : nowMs - anchorMs >= this.afterMs && (lastMs === null || nowMs - lastMs >= this.intervalAfter(1));
       if (!due) {
         continue;
       }
 
-      const nextAttempt = state.attempts + 1;
+      const nextAttempt = attempts + 1;
       const elapsedMs = Math.max(0, nowMs - sinceMs);
       const incidentUrl = this.deps.consoleUrl
         ? `${this.deps.consoleUrl.replace(/\/+$/, '')}/incidents/${encodeURIComponent(incidentId)}`
@@ -523,6 +561,11 @@ export class P0WakeupService {
     return woken;
   }
 
+  /** 第 attempt 次提醒之后等多久 */
+  private intervalAfter(attempt: number): number {
+    return this.intervalsMs[Math.min(attempt, this.intervalsMs.length) - 1]!;
+  }
+
   private async deliverWakeup(
     langMap: ReadonlyMap<Language, DesiredIncidentMessage>,
     primary: DesiredIncidentMessage,
@@ -532,13 +575,22 @@ export class P0WakeupService {
     incidentUrl: string | null,
     nowDate: Date,
   ): Promise<void> {
+    const nextMs = attempt < this.maxRepeats ? this.intervalAfter(attempt) : null;
     // 1. Telegram 响铃回复原消息（disable_notification: false）
     const tg = this.deps.telegram;
     if (this.deps.config.telegram_ping && tg && tg.adapter.sendWakeup) {
       const refByChat = new Map(chatRefs.map((r) => [r.chat, r.externalId]));
       for (const chat of tg.adapter.chats) {
         const msg = langMap.get(chat.language) ?? primary;
-        const formatted = formatWakeupText(msg, attempt, this.maxRepeats, elapsedMs, this.deps.prefix, chat.language);
+        const formatted = formatWakeupText(
+          msg,
+          attempt,
+          this.maxRepeats,
+          elapsedMs,
+          nextMs,
+          this.deps.prefix,
+          chat.language,
+        );
         const slot = tg.limiter.reserve(chat.chat, this.now());
         if (!slot.ok) {
           this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' });
@@ -550,7 +602,7 @@ export class P0WakeupService {
           continue;
         }
         try {
-          await tg.adapter.sendWakeup(chat, formatted.telegramText, {
+          await tg.adapter.sendWakeup(chat, formatted.html, {
             replyToExternalId: refByChat.get(chat.chat) ?? null,
             urlButton: incidentUrl ? { label: formatted.buttonLabel, url: incidentUrl } : null,
           });
@@ -575,6 +627,7 @@ export class P0WakeupService {
         attempt,
         this.maxRepeats,
         elapsedMs,
+        nextMs,
         this.deps.prefix,
         primary.language,
       );
