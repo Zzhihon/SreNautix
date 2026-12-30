@@ -110,12 +110,13 @@ describe('ingest.category_rules（ADR 0183）', () => {
     const rules = parseServerConfig(
       minimal({ category_rules: [{ labels: { team: ['shop'] }, category: 'availability' }] }),
     ).ingest.category_rules;
-    const a = (await load()).alertCatalog(categoryOptions(rules, metrics));
+    const runtime = await load();
+    const a = runtime.alertCatalog(categoryOptions(rules, metrics));
     const b = (await load()).alertCatalog(categoryOptions(rules, metrics));
     const base = classificationInputsFingerprint(a);
     expect(base).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(classificationInputsFingerprint(b)).toBe(base);
-    expect(classificationInputsFingerprint((await load()).alertCatalog(categoryOptions([], metrics)))).not.toBe(base);
+    expect(classificationInputsFingerprint(runtime.alertCatalog(categoryOptions([], metrics)))).not.toBe(base);
     // 只保留决定类别的字段、放进一个包重建目录：指纹不变；改掉一个条目的类别：指纹变化
     const entries = a.categoryInputs().entries;
     const declared = entries.find((e) => e.category !== null)!;
@@ -138,7 +139,8 @@ describe('ingest.category_rules（ADR 0183）', () => {
       );
     expect(classificationInputsFingerprint(rebuild(null))).toBe(base);
     expect(classificationInputsFingerprint(rebuild(declared))).not.toBe(base);
-  });
+    // 加载两遍全部内置包，CI 上与其他用例并行时会超过默认的 5 秒
+  }, 20_000);
 });
 
 describe('GET /v1/incidents 的类别与组件参数', () => {
