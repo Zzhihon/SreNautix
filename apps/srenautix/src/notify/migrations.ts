@@ -218,5 +218,14 @@ CREATE TABLE server.notify_p0_wakeups (
 );
 `,
     },
+    {
+      version: 7,
+      name: 'p1 reminder state',
+      phase: 'expand',
+      // ADR 0218：P1 提醒的状态，列与 notify_p0_wakeups 相同，两级各自计数；只加表，N-1 版本照常运行
+      sql: `
+CREATE TABLE server.notify_p1_reminders (LIKE server.notify_p0_wakeups INCLUDING ALL);
+`,
+    },
   ],
 };

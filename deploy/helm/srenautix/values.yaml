@@ -288,6 +288,18 @@ notifyP0Wakeup:
   # 每项：{name, url | urlFile, format: generic|bark|ntfy|feishu|dingtalk, bearerTokenFile?, headers?, timeout?}
   webhooks: []
 
+# P1 事件的提醒（server 配置 notify.p1_reminder）：写法与 notifyP0Wakeup 相同，名单必须给出。命中 alerts、没有触发中的
+# P0 告警、未认领的事件，超过 after 后回复原消息提醒。默认关闭
+notifyP1Reminder:
+  enabled: false
+  after: 1h
+  repeatInterval: 1h
+  repeatIntervals: []
+  maxRepeats: 2
+  telegramPing: true
+  alerts: []
+  webhooks: []
+
 # server 独立 Git base 分支看门狗（server 配置 git_watchdog，不依赖 gateway，单集群研判模式即可运行）：
 # 按 interval（默认 60s）经 roles.server.githubApp 检查目标仓库的 base 分支，识别非人工、未放行机器人、
 # 超出 allowedPaths 路径范围的提交与绕过 PR 的直推，导出 srenautix_server_git_main_watchdog_* 指标并可即时告警。

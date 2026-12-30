@@ -9,7 +9,7 @@ import { TelegramAdapter } from '../channels/telegram/adapter.js';
 import { TelegramClient } from '../channels/telegram/client.js';
 import { TelegramUpdates } from '../channels/telegram/updates.js';
 import { parseDuration, readSecretFile } from '../kernel/files.js';
-import { DEFAULT_P0_WAKEUP, type NotifyConfig, type P0WakeupConfig } from './config.js';
+import { DEFAULT_P0_WAKEUP, DEFAULT_P1_REMINDER, type NotifyConfig, type P0WakeupConfig } from './config.js';
 import { logger } from '../kernel/log.js';
 import type { ServerMetrics } from '../kernel/metrics.js';
 import type { ChannelAdapter } from './channel.js';
@@ -33,7 +33,10 @@ export type * from './ports.js';
 
 export interface NotifyDeps {
   pool: pg.Pool;
-  config: Omit<NotifyConfig, 'p0_wakeup'> & { p0_wakeup?: P0WakeupConfig };
+  config: Omit<NotifyConfig, 'p0_wakeup' | 'p1_reminder'> & {
+    p0_wakeup?: P0WakeupConfig;
+    p1_reminder?: P0WakeupConfig;
+  };
   publicUrl: string;
   source: MessageSource;
   actions: NotifyActions;
@@ -62,7 +65,6 @@ export class NotifyService {
   readonly store: NotifyStore;
   readonly interactions: Interactions;
   readonly engine: NotifyEngine;
-  readonly wakeup: P0WakeupService | null = null;
   private readonly wakeupWebhooks: readonly ResolvedWebhookTarget[];
   readonly telegram: {
     adapter: TelegramAdapter;
@@ -172,19 +174,26 @@ export class NotifyService {
     }
     const p0Wakeup = deps.config.p0_wakeup ?? DEFAULT_P0_WAKEUP;
     this.wakeupWebhooks = p0Wakeup.webhooks.length ? resolveWakeupWebhooks(p0Wakeup.webhooks) : [];
-    if (p0Wakeup.enabled) {
-      this.wakeup = new P0WakeupService({
-        config: p0Wakeup,
-        store: new PgWakeupStore(deps.pool),
-        metrics: deps.metrics,
-        prefix: deps.config.prefix,
-        consoleUrl: deps.publicUrl,
-        telegram: tgAdapter ? { adapter: tgAdapter, limiter: this.engine.limiter('telegram') } : null,
-        webhooks: this.wakeupWebhooks,
-        now: this.now,
-      });
-      this.engine.setWakeup(this.wakeup);
-    }
+    const p1Reminder = deps.config.p1_reminder ?? DEFAULT_P1_REMINDER;
+    this.engine.setWakeups(
+      [
+        { level: 'p0' as const, config: p0Wakeup, webhooks: this.wakeupWebhooks },
+        { level: 'p1' as const, config: p1Reminder, webhooks: resolveWakeupWebhooks(p1Reminder.webhooks) },
+      ]
+        .filter((w) => w.config.enabled)
+        .map(
+          (w) =>
+            new P0WakeupService({
+              ...w,
+              store: new PgWakeupStore(deps.pool, w.level),
+              metrics: deps.metrics,
+              prefix: deps.config.prefix,
+              consoleUrl: deps.publicUrl,
+              telegram: tgAdapter ? { adapter: tgAdapter, limiter: this.engine.limiter('telegram') } : null,
+              now: this.now,
+            }),
+        ),
+    );
   }
 
   registerRoutes(app: FastifyInstance): void {

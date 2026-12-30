@@ -14,7 +14,7 @@ import type { ButtonTarget, DesiredIncidentMessage } from '../../notify/ports.js
 import { linkTarget } from '../../notify/markdown.js';
 import { FEEDBACK_REASON_CODES } from '../../proposals/feedback.js';
 import { shortId } from '../../notify/shortid.js';
-import { clip, hm, oneLine, p0Lines, publicHttpsUrl, stateText, t } from '../../notify/text.js';
+import { clip, hm, oneLine, publicHttpsUrl, stateText, t, urgencyLines } from '../../notify/text.js';
 import { payloadHash, MAX_RESULTS_SHOWN } from '../telegram/render.js';
 import { displayKey } from '@srenautix/core';
 
@@ -228,23 +228,29 @@ export function renderCard(
   const m = d.message;
   const tz = d.timeZone ?? 'UTC';
   const headline = m.headline?.length ? m.headline.map((r) => r.text).join('') : m.title;
-  const p0 = p0Lines(l, d);
-  const title = `${p0 ? `🚨 ${p0.alarm} ` : ''}${m.prefix ? `${m.prefix} ` : ''}[${t.severity(l, m.severity)}] ${clip(oneLine(headline), 160)}`;
+  const urgent = urgencyLines(l, d);
+  const title = `${urgent ? `${urgent.level === 'p0' ? '🚨' : '🟠'} ${urgent.alarm} ` : ''}${m.prefix ? `${m.prefix} ` : ''}[${t.severity(l, m.severity)}] ${clip(oneLine(headline), 160)}`;
   const header: El = {
     title: { tag: 'plain_text', content: title },
     subtitle: {
       tag: 'plain_text',
       content: `${stateText(l, d, m.advice)} · ${t.misc(l, 'incident')} ${clip(d.label, 120)}`,
     },
-    template: p0 ? 'red' : d.state === 'resolved' ? 'green' : (TEMPLATE[m.severity] ?? 'grey'),
+    template: urgent
+      ? urgent.level === 'p0'
+        ? 'red'
+        : 'orange'
+      : d.state === 'resolved'
+        ? 'green'
+        : (TEMPLATE[m.severity] ?? 'grey'),
   };
   const parts: Part[] = [];
   const head: El[] = [];
   if (storm) {
     head.push(plain(t.misc(l, 'storm', { at: hm(storm.startedAt, tz) })));
   }
-  if (p0) {
-    head.push(...p0.alerts.map((a) => plain(a, { text_color: 'red' })));
+  if (urgent) {
+    head.push(...urgent.alerts.map((a) => plain(a, { text_color: 'red' })));
   }
   if (m.banner) {
     head.push(plain(clip(oneLine(m.banner), 200), { text_color: 'red' }));

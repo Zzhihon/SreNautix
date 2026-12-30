@@ -1,5 +1,5 @@
 import { TERMS, type TermLocale } from '@srenautix/contract';
-import type { DesiredIncidentMessage } from './ports.js';
+import type { DesiredIncidentMessage, UrgencyLevel } from './ports.js';
 import type { Language } from './channel.js';
 
 /** 消息模板中的固定文案（中英文），各渠道的渲染共用。不可信文本从不拼进这里的模板。 */
@@ -193,18 +193,33 @@ export function span(l: Language, from: Date, to: Date): string {
   return SPAN[l](Math.floor(m / 60), m % 60);
 }
 
-/**
- * P0 告警触发中时消息最前面的几行（ADR 0218）：一行紧急标识，随后是告警（最多 3 条）。认领后标识改为处理中；
- * 告警恢复后没有这几行
- */
-export function p0Lines(l: Language, d: DesiredIncidentMessage): { alarm: string; alerts: string[] } | null {
-  if (d.state !== 'firing' || d.withheld || !d.wakeupAlerts?.length) {
+/** 紧急标识（ADR 0218）：P0 与 P1 用不同的符号，一眼分得开 */
+export const URGENCY_MARK: Record<UrgencyLevel, string> = { p0: '🚨🚨🚨', p1: '🟠' };
+const URGENCY_TEXT = {
+  p0: { zh: 'P0 紧急 · 立即处理', en: 'P0 URGENT · ACT NOW' },
+  p1: { zh: 'P1 重要 · 当天处理', en: 'P1 IMPORTANT · HANDLE TODAY' },
+} as const;
+const HANDLED = { zh: '处理中', en: 'BEING HANDLED' } as const;
+
+export function urgencyText(l: Language, level: UrgencyLevel, claimed = false): string {
+  const text = URGENCY_TEXT[level][l];
+  return claimed ? `${text.split(' · ')[0]} · ${HANDLED[l]}` : text;
+}
+
+/** 有紧急告警触发时消息最前面的几行：一行紧急标识，随后是告警（最多 3 条）；告警恢复后没有这几行 */
+export function urgencyLines(
+  l: Language,
+  d: DesiredIncidentMessage,
+): { level: UrgencyLevel; alarm: string; alerts: string[] } | null {
+  if (d.state !== 'firing' || d.withheld || !d.urgency) {
     return null;
   }
-  const alarm = d.claimed
-    ? { zh: 'P0 紧急 · 处理中', en: 'P0 URGENT · BEING HANDLED' }
-    : { zh: 'P0 紧急 · 立即处理', en: 'P0 URGENT · ACT NOW' };
-  return { alarm: alarm[l], alerts: d.wakeupAlerts.slice(0, 3).map((a) => clip(oneLine(a.text), 200)) };
+  const { level, alerts } = d.urgency;
+  return {
+    level,
+    alarm: urgencyText(l, level, d.claimed),
+    alerts: alerts.slice(0, 3).map((a) => clip(oneLine(a.text), 200)),
+  };
 }
 
 /**

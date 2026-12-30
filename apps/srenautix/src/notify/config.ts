@@ -1,5 +1,6 @@
 // notify 的配置段（server 的 notify 与重建评测的 reconstruct.notify 共用的部分也在这里）；config/server.ts 只组装
 import { z } from 'zod';
+import type { UrgencyLevel } from './ports.js';
 import { alertMatcher, type AlertMatcher } from '../alerts/business-impact.js';
 import { duration, path, url } from '../kernel/config-schema.js';
 import { ConfigError, parseDuration } from '../kernel/files.js';
@@ -187,24 +188,31 @@ export const p0WakeupConfig = z
 
 export type P0WakeupConfig = z.infer<typeof p0WakeupConfig>;
 
+/** P1 提醒（ADR 0218）：与 p0_wakeup 写法相同，名单必须给出；有触发中的 P0 告警时不提醒 */
+export const DEFAULT_P1_REMINDER = { ...DEFAULT_P0_WAKEUP, after: '1h', max_repeats: 2 };
+export const p1ReminderConfig = p0WakeupConfig.extend({
+  after: duration.default('1h'),
+  max_repeats: z.number().int().min(1).max(20).default(2),
+});
+
 /** 相邻两次唤醒的间隔，至少一项 */
 export function wakeupIntervalsMs(w: P0WakeupConfig): number[] {
   const list = w.repeat_intervals.length ? w.repeat_intervals : [w.repeat_interval ?? w.after];
   return list.map((d) => parseDuration('notify.p0_wakeup.repeat_intervals', d));
 }
 
-/** 校验 notify.p0_wakeup 的跨字段约束 */
-export function validateP0WakeupConfig(w: P0WakeupConfig): void {
-  const afterMs = parseDuration('notify.p0_wakeup.after', w.after);
+/** 校验 notify.p0_wakeup 与 notify.p1_reminder 的跨字段约束 */
+export function validateP0WakeupConfig(w: P0WakeupConfig, name = 'p0_wakeup'): void {
+  const afterMs = parseDuration(`notify.${name}.after`, w.after);
   if (afterMs > 24 * 3_600_000) {
-    throw new ConfigError('notify.p0_wakeup.after 不能超过 24h');
+    throw new ConfigError(`notify.${name}.after 不能超过 24h`);
   }
   if (w.repeat_interval && w.repeat_intervals.length) {
-    throw new ConfigError('notify.p0_wakeup.repeat_interval 与 repeat_intervals 只能给出一个');
+    throw new ConfigError(`notify.${name}.repeat_interval 与 repeat_intervals 只能给出一个`);
   }
   if (w.max_repeats > 1 && wakeupIntervalsMs(w).some((ms) => ms < 1_000 || ms > 24 * 3_600_000)) {
     throw new ConfigError(
-      'notify.p0_wakeup 的 repeat_interval、repeat_intervals（或都未填时的 after）在 max_repeats > 1 时必须在 1s 与 24h 之间',
+      `notify.${name} 的 repeat_interval、repeat_intervals（或都未填时的 after）在 max_repeats > 1 时必须在 1s 与 24h 之间`,
     );
   }
   const seen = new Set<string>();
@@ -213,13 +221,13 @@ export function validateP0WakeupConfig(w: P0WakeupConfig): void {
       throw new ConfigError(`notify.p0_wakeup.webhooks 存在重复名称 ${h.name}`);
     }
     seen.add(h.name);
-    const timeoutMs = parseDuration(`notify.p0_wakeup.webhooks.${h.name}.timeout`, h.timeout);
+    const timeoutMs = parseDuration(`notify.${name}.webhooks.${h.name}.timeout`, h.timeout);
     if (timeoutMs < 1_000 || timeoutMs > 60_000) {
-      throw new ConfigError(`notify.p0_wakeup.webhooks.${h.name}.timeout 必须在 1s 与 60s 之间`);
+      throw new ConfigError(`notify.${name}.webhooks.${h.name}.timeout 必须在 1s 与 60s 之间`);
     }
   }
   if (w.enabled && !w.telegram_ping && w.webhooks.length === 0) {
-    throw new ConfigError('notify.p0_wakeup.enabled=true 需要开启 telegram_ping 或至少配置一个 webhooks');
+    throw new ConfigError(`notify.${name}.enabled=true 需要开启 telegram_ping 或至少配置一个 webhooks`);
   }
 }
 
@@ -241,6 +249,8 @@ export const notifyConfig = z
     business_impact_alerts: z.array(alertMatcher).default([]),
     // P0 业务影响事件升级唤醒（默认关闭）
     p0_wakeup: p0WakeupConfig.default(DEFAULT_P0_WAKEUP),
+    // P1 事件的提醒（默认关闭）
+    p1_reminder: p1ReminderConfig.default(DEFAULT_P1_REMINDER),
   })
   .strict()
   .default({
@@ -251,13 +261,15 @@ export const notifyConfig = z
     digest: { external_roots: EXTERNAL_ROOTS_DEFAULT },
     business_impact_alerts: [],
     p0_wakeup: DEFAULT_P0_WAKEUP,
+    p1_reminder: DEFAULT_P1_REMINDER,
   });
 export type NotifyConfig = z.infer<typeof notifyConfig>;
 
-/** P0 告警：启用唤醒时为 p0_wakeup.alerts，没有给出时沿用 business_impact_alerts；没有启用时为空 */
-export function p0WakeupAlerts(n: NotifyConfig): readonly AlertMatcher[] {
-  if (!n.p0_wakeup.enabled) {
-    return [];
-  }
-  return n.p0_wakeup.alerts.length ? n.p0_wakeup.alerts : n.business_impact_alerts;
+/** 各级紧急告警的名单；没有启用的一级为空。p0 没有给出名单时沿用 business_impact_alerts */
+export function urgencyAlerts(n: NotifyConfig): Record<UrgencyLevel, readonly AlertMatcher[]> {
+  const { p0_wakeup: p0, p1_reminder: p1 } = n;
+  return {
+    p0: !p0.enabled ? [] : p0.alerts.length ? p0.alerts : n.business_impact_alerts,
+    p1: p1.enabled ? p1.alerts : [],
+  };
 }

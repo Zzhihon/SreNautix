@@ -121,17 +121,19 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- with $v.notifyP0Wakeup }}
+{{- range $name, $w0 := dict "notifyP0Wakeup" $v.notifyP0Wakeup "notifyP1Reminder" $v.notifyP1Reminder }}
+{{- with $w0 }}
 {{- if .enabled }}
 {{- if and (not .telegramPing) (not .webhooks) }}
-{{- fail "notifyP0Wakeup.enabled=true 需要开启 telegramPing 或至少配置一个 webhooks" }}
+{{- fail (printf "%s.enabled=true 需要开启 telegramPing 或至少配置一个 webhooks" $name) }}
 {{- end }}
 {{- range $w := (.webhooks | default list) }}
 {{- if not $w.name }}
-{{- fail "notifyP0Wakeup.webhooks 的每一项都必须设置 name" }}
+{{- fail (printf "%s.webhooks 的每一项都必须设置 name" $name) }}
 {{- end }}
 {{- if eq (empty $w.url) (empty $w.urlFile) }}
-{{- fail (printf "notifyP0Wakeup.webhooks.%s 需要且只能给出 url 或 urlFile 之一" $w.name) }}
+{{- fail (printf "%s.webhooks.%s 需要且只能给出 url 或 urlFile 之一" $name $w.name) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -236,7 +236,7 @@ spec:
           annotations:
             summary: "{{ "{{" }} $labels.repo {{ "}}" }}@{{ "{{" }} $labels.branch {{ "}}" }} 的 server main watchdog 检查持续失败"
         {{- end }}
-        {{- if .Values.notifyP0Wakeup.enabled }}
+        {{- if or .Values.notifyP0Wakeup.enabled .Values.notifyP1Reminder.enabled }}
         - alert: SreNautixNotifyP0WakeupFailing
           expr: sum by (namespace, kind, target) (increase(srenautix_notify_p0_wakeup_total{outcome="failed", {{ $sel }}}[15m])) > 0
           labels:

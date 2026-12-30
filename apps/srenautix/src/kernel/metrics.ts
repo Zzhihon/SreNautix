@@ -390,7 +390,7 @@ export class ServerMetrics extends BaseMetrics {
 
   readonly notifyP0Wakeup = new Counter({
     name: 'srenautix_notify_p0_wakeup_total',
-    help: 'P0 业务影响事件升级唤醒的投递次数，按目标类型（telegram、webhook）、目标名与结果（sent、failed）',
+    help: 'P0 唤醒与 P1 提醒的投递次数，按目标类型（telegram、webhook）、目标名（P1 的 Telegram 为 telegram-p1）与结果（sent、failed）',
     labelNames: ['kind', 'target', 'outcome'] as const,
     registers: [this.registry],
   });

@@ -45,7 +45,6 @@ export interface EngineOptions {
    */
   isLeader?: () => boolean;
   /** 可选：P0 业务影响事件升级唤醒服务（关闭或未传入时不执行） */
-  wakeup?: P0WakeupService | null;
   now: () => number;
 }
 
@@ -79,7 +78,7 @@ export class NotifyEngine {
   private readonly direct = new Map<string, DirectSent>();
   /** 本进程是否已经重新渲染过旧渲染器产出的期望内容（启动后第一次同步时做一次） */
   private staleRendered = false;
-  private wakeup: P0WakeupService | null;
+  private wakeups: readonly P0WakeupService[] = [];
 
   constructor(
     private readonly store: NotifyStore,
@@ -89,7 +88,6 @@ export class NotifyEngine {
     private readonly metrics: ServerMetrics,
     private readonly opts: EngineOptions,
   ) {
-    this.wakeup = opts.wakeup ?? null;
     for (const a of adapters) {
       this.limiters.set(a.channel, new ChannelLimiter(a.limits, opts.now()));
       // 放弃的计数启动时导出 0：第一次放弃也能被 increase() 看到（SreNautixNotifyAbandoned）
@@ -112,8 +110,8 @@ export class NotifyEngine {
   }
 
   /** 绑定或替换 P0 唤醒服务（NotifyService 在构造完引擎并取得限速器后注入） */
-  setWakeup(wakeup: P0WakeupService | null): void {
-    this.wakeup = wakeup;
+  setWakeups(wakeups: readonly P0WakeupService[]): void {
+    this.wakeups = wakeups;
   }
 
   async syncOnce(): Promise<void> {
@@ -127,8 +125,9 @@ export class NotifyEngine {
       this.staleRendered = true;
     }
     const langs = new Set<Language>(this.adapters.flatMap((a) => a.chats.map((c) => c.language)));
-    if (this.wakeup?.enabled && langs.size === 0) {
-      langs.add(this.wakeup.defaultLanguage);
+    const [firstWakeup] = this.wakeups;
+    if (firstWakeup && langs.size === 0) {
+      langs.add(firstWakeup.defaultLanguage);
     }
     const desired = new Map<Language, DesiredIncidentMessage[]>();
     for (const l of langs) {
@@ -155,11 +154,17 @@ export class NotifyEngine {
       }
     }
     await this.syncExternalDigest(now);
-    if (this.wakeup?.enabled && this.leader()) {
+    for (const wakeup of this.wakeups) {
+      if (!this.leader()) {
+        break;
+      }
       try {
-        await this.wakeup.evaluateOnce(desired, telegramRefs);
+        await wakeup.evaluateOnce(desired, telegramRefs);
       } catch (e) {
-        logger.error('P0 唤醒评估失败，不影响主通知投递', { error: e instanceof Error ? e.message : String(e) });
+        logger.error('紧急提醒评估失败，不影响主通知投递', {
+          level: wakeup.level,
+          error: e instanceof Error ? e.message : String(e),
+        });
       }
     }
     for (const a of this.adapters) {

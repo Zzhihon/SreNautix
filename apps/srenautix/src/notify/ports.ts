@@ -6,12 +6,23 @@ import type { ExternalWindowStats } from './external.js';
  * 渠道适配器（channels/telegram、channels/feishu）只负责渲染、投递、回调校验，回调经 NotifyActions 交回 server。
  */
 
-/** 触发 P0 唤醒的一条告警 */
-export interface WakeupAlert {
+/** 决定事件紧急程度的一条告警 */
+export interface UrgentAlert {
   /** 告警的 summary，没有时为告警名 */
   text: string;
   since: Date;
 }
+
+/**
+ * 事件的紧急程度（ADR 0218）：p0 是用户现在用不了，p1 是当天要处理。alerts 是触发中、命中这一级名单的告警，最早触发的
+ * 在前；消息与提醒的开头写它们，不写事件标题：事件标题取根因对象，一个事件里可能先有不紧急的告警
+ */
+export interface Urgency {
+  level: UrgencyLevel;
+  alerts: UrgentAlert[];
+}
+
+export type UrgencyLevel = 'p0' | 'p1';
 
 /** 一个事件当前应当呈现的消息。 */
 export interface DesiredIncidentMessage {
@@ -43,11 +54,8 @@ export interface DesiredIncidentMessage {
    * 交给其他系统通知（ADR 0210）。都不推送新消息；已经有消息的事件照常编辑。省略或 null 时照常推送
    */
   withheld?: 'planned_retirement' | 'external_handoff' | null;
-  /**
-   * 需要 P0 唤醒的触发中告警（ADR 0218），最早触发的在前：唤醒正文写它们，不写事件标题。事件标题取根因对象，
-   * 一个事件里可能先有不紧急的告警。空数组或省略时不唤醒
-   */
-  wakeupAlerts?: WakeupAlert[];
+  /** 没有命中名单的触发中告警、或没有启用提醒时为 null 或省略 */
+  urgency?: Urgency | null;
   /** 事件是否已被认领（ADR 0195）；已被认领时 P0 升级唤醒立即停止 */
   claimed?: boolean;
 }

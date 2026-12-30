@@ -680,6 +680,10 @@ export function parseServerConfig(raw: unknown): ServerConfig {
     throw new ConfigError('notify.digest.external_roots.grace 必须在 0s 与 120s 之间');
   }
   validateP0WakeupConfig(c.notify.p0_wakeup);
+  validateP0WakeupConfig(c.notify.p1_reminder, 'p1_reminder');
+  if (c.notify.p1_reminder.enabled && c.notify.p1_reminder.alerts.length === 0) {
+    throw new ConfigError('notify.p1_reminder.enabled=true 需要给出 notify.p1_reminder.alerts');
+  }
   const wakeup = c.notify.p0_wakeup;
   if (wakeup.enabled && wakeup.alerts.length === 0 && c.notify.business_impact_alerts.length === 0) {
     logger.warn(

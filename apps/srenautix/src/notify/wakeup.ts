@@ -9,9 +9,9 @@ import {
   type WakeupWebhookConfig,
   type WakeupWebhookFormat,
 } from './config.js';
-import type { DesiredIncidentMessage } from './ports.js';
+import type { DesiredIncidentMessage, UrgencyLevel } from './ports.js';
 import type { ChannelLimiter } from './ratelimit.js';
-import { clip, oneLine } from './text.js';
+import { clip, oneLine, URGENCY_MARK, urgencyText } from './text.js';
 import { escapeHtml } from '../channels/telegram/html.js';
 
 export interface WakeupStateRow {
@@ -53,14 +53,21 @@ const toRow = (r: DbWakeupRow): WakeupStateRow => ({
   createdAt: r.created_at,
 });
 
-/** PostgreSQL 实现的 P0 唤醒状态存储（server.notify_p0_wakeups） */
+/** PostgreSQL 实现的 P0 唤醒状态存储（${this.table}） */
 export class PgWakeupStore implements WakeupStore {
-  constructor(private readonly pool: pg.Pool) {}
+  private readonly table: string;
+
+  constructor(
+    private readonly pool: pg.Pool,
+    level: UrgencyLevel = 'p0',
+  ) {
+    this.table = level === 'p0' ? 'server.notify_p0_wakeups' : 'server.notify_p1_reminders';
+  }
 
   async get(incidentId: string): Promise<WakeupStateRow | null> {
     const r = await this.pool.query<DbWakeupRow>(
       `SELECT incident_id, incident_version, attempts, last_sent_at, stopped_reason, stopped_at, created_at
-         FROM server.notify_p0_wakeups WHERE incident_id = $1`,
+         FROM ${this.table} WHERE incident_id = $1`,
       [incidentId],
     );
     return r.rows[0] ? toRow(r.rows[0]) : null;
@@ -68,19 +75,19 @@ export class PgWakeupStore implements WakeupStore {
 
   async ensure(incidentId: string, incidentVersion: number, now: Date): Promise<WakeupStateRow> {
     const r = await this.pool.query<DbWakeupRow>(
-      `INSERT INTO server.notify_p0_wakeups (incident_id, incident_version, attempts, created_at, updated_at)
+      `INSERT INTO ${this.table} (incident_id, incident_version, attempts, created_at, updated_at)
        VALUES ($1, $2, 0, $3, $3)
        ON CONFLICT (incident_id) DO UPDATE SET
-         incident_version = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                                 THEN excluded.incident_version ELSE server.notify_p0_wakeups.incident_version END,
-         stopped_reason = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                               THEN NULL ELSE server.notify_p0_wakeups.stopped_reason END,
-         stopped_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                           THEN NULL ELSE server.notify_p0_wakeups.stopped_at END,
-         created_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                           THEN excluded.created_at ELSE server.notify_p0_wakeups.created_at END,
-         updated_at = CASE WHEN server.notify_p0_wakeups.incident_version < excluded.incident_version
-                           THEN excluded.updated_at ELSE server.notify_p0_wakeups.updated_at END
+         incident_version = CASE WHEN ${this.table}.incident_version < excluded.incident_version
+                                 THEN excluded.incident_version ELSE ${this.table}.incident_version END,
+         stopped_reason = CASE WHEN ${this.table}.incident_version < excluded.incident_version
+                               THEN NULL ELSE ${this.table}.stopped_reason END,
+         stopped_at = CASE WHEN ${this.table}.incident_version < excluded.incident_version
+                           THEN NULL ELSE ${this.table}.stopped_at END,
+         created_at = CASE WHEN ${this.table}.incident_version < excluded.incident_version
+                           THEN excluded.created_at ELSE ${this.table}.created_at END,
+         updated_at = CASE WHEN ${this.table}.incident_version < excluded.incident_version
+                           THEN excluded.updated_at ELSE ${this.table}.updated_at END
        RETURNING incident_id, incident_version, attempts, last_sent_at, stopped_reason, stopped_at, created_at`,
       [incidentId, incidentVersion, now],
     );
@@ -89,7 +96,7 @@ export class PgWakeupStore implements WakeupStore {
 
   async recordAttempt(incidentId: string, incidentVersion: number, attempts: number, now: Date): Promise<void> {
     await this.pool.query(
-      `UPDATE server.notify_p0_wakeups
+      `UPDATE ${this.table}
           SET attempts = $3, last_sent_at = $4, updated_at = $4
         WHERE incident_id = $1 AND incident_version = $2`,
       [incidentId, incidentVersion, attempts, now],
@@ -98,7 +105,7 @@ export class PgWakeupStore implements WakeupStore {
 
   async markStopped(incidentId: string, incidentVersion: number, reason: string, now: Date): Promise<void> {
     await this.pool.query(
-      `UPDATE server.notify_p0_wakeups
+      `UPDATE ${this.table}
           SET stopped_reason = $3, stopped_at = $4, updated_at = $4
         WHERE incident_id = $1 AND incident_version = $2 AND stopped_reason IS NULL`,
       [incidentId, incidentVersion, reason, now],
@@ -107,7 +114,7 @@ export class PgWakeupStore implements WakeupStore {
 
   async rearm(incidentId: string, incidentVersion: number, now: Date): Promise<void> {
     await this.pool.query(
-      `UPDATE server.notify_p0_wakeups
+      `UPDATE ${this.table}
           SET stopped_reason = NULL, stopped_at = NULL, created_at = $3, updated_at = $3
         WHERE incident_id = $1 AND incident_version = $2`,
       [incidentId, incidentVersion, now],
@@ -341,6 +348,8 @@ export interface ChatMessageRef {
 }
 
 export interface P0WakeupDeps {
+  /** 提醒哪一级的事件，缺省为 p0；每一级有自己的配置、状态表与次数 */
+  level?: UrgencyLevel;
   config: P0WakeupConfig;
   store: WakeupStore;
   metrics: ServerMetrics;
@@ -384,6 +393,7 @@ interface WakeupText {
 
 /** 先写用户受到什么影响、已经多久、要做什么；事件与次数放在最后 */
 function formatWakeupText(
+  level: UrgencyLevel,
   d: DesiredIncidentMessage,
   attempt: number,
   maxRepeats: number,
@@ -393,32 +403,33 @@ function formatWakeupText(
   lang: Language,
 ): WakeupText {
   const head = prefix ? `${prefix} ` : '';
-  const [first, ...rest] = (d.wakeupAlerts ?? []).map((a) => clip(oneLine(a.text), 200));
+  const [first, ...rest] = (d.urgency?.alerts ?? []).map((a) => clip(oneLine(a.text), 200));
   const what = first ?? d.message.title;
   const others = rest.slice(0, 3);
   const dur = formatDurationHuman(elapsedMs, lang);
   const next = nextMs === null ? null : formatDurationHuman(nextMs, lang);
   const incident = clip(oneLine(d.message.title), 200);
+  const alarm = urgencyText(lang, level);
+  const mark = URGENCY_MARK[level];
+  const icon = level === 'p0' ? '🚨' : '🟠';
   const s =
     lang === 'en'
       ? {
-          alarm: 'P0 URGENT · ACT NOW',
-          status: `Down for ${dur} · nobody has claimed it`,
+          status: `Firing for ${dur} · nobody has claimed it`,
           action: "Tap “I'll take it” on the message above to claim it and stop these reminders.",
           foot: `Reminder ${attempt}/${maxRepeats} · ${next ? `next in ${next}` : 'last one within 24 hours'}`,
           incident: `Incident: ${incident}`,
-          button: '🚨 Open incident now',
+          button: `${icon} Open incident`,
         }
       : {
-          alarm: 'P0 紧急 · 立即处理',
           status: `已持续 ${dur} · 无人认领`,
           action: '请在上面的原消息点「我来处理」，认领后停止提醒。',
           foot: `第 ${attempt}/${maxRepeats} 次提醒 · ${next ? `${next}后再次提醒` : '24 小时内最后一次'}`,
           incident: `所属事件：${incident}`,
-          button: '🚨 立即查看事件',
+          button: level === 'p0' ? '🚨 立即查看事件' : '查看事件',
         };
   const html = [
-    `🚨🚨🚨 <b>${escapeHtml(`${head}${s.alarm}`)}</b> 🚨🚨🚨`,
+    `${mark} <b>${escapeHtml(`${head}${alarm}`)}</b> ${mark}`,
     '',
     `<b>${escapeHtml(what)}</b>`,
     ...others.map((o) => `• ${escapeHtml(o)}`),
@@ -430,7 +441,7 @@ function formatWakeupText(
     escapeHtml(s.incident),
   ].join('\n');
   return {
-    title: `🚨 ${head}${s.alarm}${lang === 'en' ? ': ' : '：'}${what}`,
+    title: `${icon} ${head}${alarm}${lang === 'en' ? ': ' : '：'}${what}`,
     body: [...others, s.status, s.foot, s.incident].join('\n'),
     html,
     buttonLabel: s.button,
@@ -438,12 +449,13 @@ function formatWakeupText(
 }
 
 /**
- * P0 业务影响事件升级唤醒服务：
- * 监控未认领、并且有触发中的唤醒告警（wakeupAlerts，ADR 0218）的事件，超过 after 后按 intervalsMs 逐次拉长间隔，24 小时内最多提醒 max_repeats 次，
+ * P0 事件的响铃唤醒，也用于 P1 事件的提醒（level）：
+ * 监控未认领、并且有触发中的唤醒告警（urgency，ADR 0218）的事件，超过 after 后按 intervalsMs 逐次拉长间隔，24 小时内最多提醒 max_repeats 次，
  * 支持响铃回复 Telegram 原消息（disable_notification: false）与外部升级 webhook，任一目标失败只记日志与指标，
  * 不影响主通知链路；一旦事件被认领或恢复立即停止。
  */
 export class P0WakeupService {
+  readonly level: UrgencyLevel;
   readonly enabled: boolean;
   readonly afterMs: number;
   readonly intervalsMs: readonly number[];
@@ -453,6 +465,7 @@ export class P0WakeupService {
   private readonly fetchImpl: FetchLike;
 
   constructor(private readonly deps: P0WakeupDeps) {
+    this.level = deps.level ?? 'p0';
     this.enabled = deps.config.enabled;
     this.afterMs = parseDuration('notify.p0_wakeup.after', deps.config.after);
     this.intervalsMs = wakeupIntervalsMs(deps.config);
@@ -461,8 +474,8 @@ export class P0WakeupService {
     this.fetchImpl = deps.fetchImpl ?? fetch;
     if (this.enabled) {
       if (deps.config.telegram_ping && deps.telegram) {
-        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'sent' }, 0);
-        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' }, 0);
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: this.telegramTarget, outcome: 'sent' }, 0);
+        deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: this.telegramTarget, outcome: 'failed' }, 0);
       }
       for (const w of deps.webhooks) {
         deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'sent' }, 0);
@@ -502,7 +515,7 @@ export class P0WakeupService {
     for (const [incidentId, langMap] of byIncident) {
       const primary = langMap.get('zh') ?? langMap.values().next().value!;
       const version = primary.message.incident_version;
-      const since = primary.wakeupAlerts?.[0]?.since;
+      const since = primary.urgency?.level === this.level ? primary.urgency.alerts[0]?.since : undefined;
       const eligible =
         since !== undefined &&
         primary.state === 'firing' &&
@@ -515,7 +528,7 @@ export class P0WakeupService {
         if (existing && existing.incidentVersion === version && existing.stoppedReason === null) {
           const reason = primary.claimed ? 'claimed' : primary.state !== 'firing' ? 'resolved' : 'no_business_impact';
           await this.deps.store.markStopped(incidentId, version, reason, nowDate);
-          logger.info('P0 唤醒已停止', { incident_id: incidentId, version, reason });
+          logger.info('提醒已停止', { level: this.level, incident_id: incidentId, version, reason });
         }
         continue;
       }
@@ -561,6 +574,11 @@ export class P0WakeupService {
     return woken;
   }
 
+  /** 指标的 target 标签：两级分开计数 */
+  private get telegramTarget(): string {
+    return this.level === 'p0' ? 'telegram' : 'telegram-p1';
+  }
+
   /** 第 attempt 次提醒之后等多久 */
   private intervalAfter(attempt: number): number {
     return this.intervalsMs[Math.min(attempt, this.intervalsMs.length) - 1]!;
@@ -583,6 +601,7 @@ export class P0WakeupService {
       for (const chat of tg.adapter.chats) {
         const msg = langMap.get(chat.language) ?? primary;
         const formatted = formatWakeupText(
+          this.level,
           msg,
           attempt,
           this.maxRepeats,
@@ -593,8 +612,8 @@ export class P0WakeupService {
         );
         const slot = tg.limiter.reserve(chat.chat, this.now());
         if (!slot.ok) {
-          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' });
-          logger.warn('P0 唤醒 Telegram 触发限流，本轮跳过', {
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: this.telegramTarget, outcome: 'failed' });
+          logger.warn('紧急提醒 Telegram 触发限流，本轮跳过', {
             incident_id: primary.incidentId,
             chat: chat.chat,
             attempt,
@@ -606,11 +625,11 @@ export class P0WakeupService {
             replyToExternalId: refByChat.get(chat.chat) ?? null,
             urlButton: incidentUrl ? { label: formatted.buttonLabel, url: incidentUrl } : null,
           });
-          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'sent' });
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: this.telegramTarget, outcome: 'sent' });
           this.deps.metrics.notifySent.inc({ channel: 'telegram', op: 'wakeup' });
         } catch (e) {
-          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: 'telegram', outcome: 'failed' });
-          logger.error('P0 唤醒 Telegram 发送失败，不影响主消息投递', {
+          this.deps.metrics.notifyP0Wakeup.inc({ kind: 'telegram', target: this.telegramTarget, outcome: 'failed' });
+          logger.error('紧急提醒 Telegram 发送失败，不影响主消息投递', {
             incident_id: primary.incidentId,
             chat: chat.chat,
             attempt,
@@ -623,6 +642,7 @@ export class P0WakeupService {
     // 2. 外部升级 webhook（Bark / ntfy / 飞书 / 钉钉 / 通用 JSON）
     if (this.deps.webhooks.length > 0) {
       const formatted = formatWakeupText(
+        this.level,
         primary,
         attempt,
         this.maxRepeats,
@@ -659,7 +679,7 @@ export class P0WakeupService {
         this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'sent' });
       } catch (e) {
         this.deps.metrics.notifyP0Wakeup.inc({ kind: 'webhook', target: w.name, outcome: 'failed' });
-        logger.error('P0 唤醒 webhook 发送失败，不影响主通知投递', {
+        logger.error('紧急提醒 webhook 发送失败，不影响主通知投递', {
           webhook: w.name,
           event: ev.event,
           incident_id: ev.incident_id,

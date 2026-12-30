@@ -25,21 +25,34 @@ import {
 } from './compose.js';
 import { impactLine, type Classification, type ExternalRoots, type ExternalWindowStats } from './external.js';
 import type { LinkSettings } from './links.js';
-import type { DesiredIncidentMessage, FirstMessage, MessageSource, WakeupAlert, WithheldIncident } from './ports.js';
+import type {
+  DesiredIncidentMessage,
+  FirstMessage,
+  MessageSource,
+  Urgency,
+  UrgencyLevel,
+  WithheldIncident,
+} from './ports.js';
 import { currentClaims } from '../incident/claims.js';
 import { componentNames, incidentComponentKeys } from '../incident/names.js';
 import { incidentOnsetMs, incidentOrigin } from '../incident/onset.js';
 import { researchRoots, type OwnerLookup } from '../incident/research-root.js';
 
-/** 触发中、命中匹配器的告警，最早触发的在前（ADR 0218）；没有匹配器时为空 */
-export function firingWakeupAlerts(
+/** 事件的紧急程度（ADR 0218）：有触发中的 P0 告警时为 p0，否则看 P1 */
+export function urgencyOf(
   alerts: readonly Pick<Alert, 'alertname' | 'annotations' | 'labels' | 'starts_at' | 'status'>[],
-  matchers: readonly AlertMatcher[],
-): WakeupAlert[] {
-  return alerts
-    .filter((a) => a.status === 'firing' && isBusinessImpact(a.labels, matchers))
-    .map((a) => ({ text: a.annotations.summary?.trim() || a.alertname, since: new Date(a.starts_at) }))
-    .sort((a, b) => a.since.getTime() - b.since.getTime());
+  lists: Partial<Record<UrgencyLevel, readonly AlertMatcher[]>>,
+): Urgency | null {
+  for (const level of ['p0', 'p1'] as const) {
+    const urgent = alerts
+      .filter((a) => a.status === 'firing' && isBusinessImpact(a.labels, lists[level] ?? []))
+      .map((a) => ({ text: a.annotations.summary?.trim() || a.alertname, since: new Date(a.starts_at) }))
+      .sort((a, b) => a.since.getTime() - b.since.getTime());
+    if (urgent.length) {
+      return { level, alerts: urgent };
+    }
+  }
+  return null;
 }
 
 export interface SourceSettings {
@@ -49,8 +62,8 @@ export interface SourceSettings {
   resolvedRetentionMs: number;
   /** 业务影响告警（notify.business_impact_alerts，ADR 0159、0166）；不给出时不记录首条消息时延 */
   businessImpactAlerts?: readonly AlertMatcher[];
-  /** 需要 P0 唤醒的告警（p0WakeupAlerts，ADR 0218）；没有启用唤醒时为空 */
-  wakeupAlerts?: readonly AlertMatcher[];
+  /** 各级紧急告警的名单（ADR 0218）；没有启用提醒时为空 */
+  urgencyAlerts?: Record<UrgencyLevel, readonly AlertMatcher[]>;
 }
 
 /** 一个事件与它最新的阶段 A 报告；还没有报告时 report 为 null，missing 为阶段 A 没有生成的原因 */
@@ -414,7 +427,7 @@ export class PgMessageSource implements MessageSource {
         targets,
         language,
         timeZone: input.timeZone,
-        wakeupAlerts: firingWakeupAlerts(input.alerts, this.s.wakeupAlerts ?? []),
+        urgency: urgencyOf(input.alerts, this.s.urgencyAlerts ?? {}),
         claimed: input.claim !== null,
       };
     });
