@@ -12,7 +12,7 @@ import type {
 import type { ExternalDigestView } from '../../notify/external.js';
 import type { ButtonTarget, DesiredIncidentMessage } from '../../notify/ports.js';
 import { shortId } from '../../notify/shortid.js';
-import { clip, hm, oneLine, publicHttpsUrl, stateText, t } from '../../notify/text.js';
+import { clip, hm, oneLine, publicHttpsUrl, stateText, t, URGENCY_MARK, urgencyLines } from '../../notify/text.js';
 import { buildHtml, htmlToPlain, MAX_TEXT_UNITS, type Line, type Part } from './html.js';
 import type { TgButton, TgInlineKeyboard } from './types.js';
 
@@ -137,6 +137,12 @@ export function renderIncident(
   const tz = d.timeZone ?? 'UTC';
   const head: Line[] = [];
   const headline = m.headline?.length ? m.headline.map((r) => r.text).join('') : m.title;
+  const urgent = urgencyLines(l, d);
+  if (urgent) {
+    const mark = URGENCY_MARK[urgent.level];
+    head.push({ runs: [plain(`${mark} `), bold(urgent.alarm), plain(` ${mark}`)] });
+    head.push(...urgent.alerts.map((a) => ({ runs: [bold(a)] })));
+  }
   head.push({
     runs: [
       ...(m.prefix ? [plain(`${m.prefix} `)] : []),

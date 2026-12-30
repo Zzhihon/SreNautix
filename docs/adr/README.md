@@ -164,3 +164,4 @@
 | [0215](0215-reader-recompute-on-relevant-changes.md) | reader 只在相关字段变化时重算派生贡献，重算读取当前缓存 | 已采纳 | — |
 | [0216](0216-statefulset-partition-not-rollout-stalled.md) | StatefulSet 分批发布的 partition 不算发布停滞 | 已采纳 | [0217](0217-suspected-release-regression.md) |
 | [0217](0217-suspected-release-regression.md) | 同一系列在不同版本上反复发生时判为疑似版本回归 | 已采纳 | — |
+| [0218](0218-p0-wakeup-alert-list.md) | P0 唤醒有自己的告警名单，正文写触发它的告警 | 已采纳 | — |

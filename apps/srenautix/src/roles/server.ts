@@ -30,7 +30,7 @@ import { LearnedKnowledgeService } from '../knowledge/service.js';
 import { pgConfigFromEnv } from '../kernel/store/pg-env.js';
 import { parseDuration, parseListen, readSecretFile } from '../kernel/files.js';
 import { loadServerConfig, opsRepositories, type ServerConfig } from '../config/server.js';
-import { externalRootSettings } from '../notify/config.js';
+import { externalRootSettings, urgencyAlerts } from '../notify/config.js';
 import { noveltyOptions } from '../config/novelty.js';
 import { kubernetesRollouts, releaseHistory } from '../changes/kubernetes.js';
 import { ksmRollouts } from '../changes/ksm-rollouts.js';
@@ -580,6 +580,7 @@ export async function buildServer(o: BuildOptions): Promise<ServerHandle> {
       severities: c.notify.severities,
       resolvedRetentionMs: parseDuration('notify.resolved_retention', c.notify.resolved_retention),
       businessImpactAlerts: c.notify.business_impact_alerts,
+      urgencyAlerts: urgencyAlerts(c.notify),
     },
     proposals,
     reports,

@@ -59,13 +59,14 @@ export class TelegramAdapter implements ChannelAdapter {
   /** P0 升级唤醒或 main watchdog 即时告警：显式响铃（disable_notification: false），可选回复原事件消息。 */
   async sendWakeup(
     chat: ChatTarget,
-    text: string,
+    html: string,
     opts: { replyToExternalId?: string | null; urlButton?: { label: string; url: string } | null } = {},
   ): Promise<string> {
     const replyId = opts.replyToExternalId ? Number(opts.replyToExternalId) : NaN;
     const m = await this.client.sendMessage({
       chat_id: Number(chat.chat),
-      text,
+      text: html,
+      parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       disable_notification: false,
       ...(Number.isInteger(replyId) && replyId > 0

@@ -121,7 +121,7 @@ export interface ChannelAdapter {
   /** 可选：发送响铃唤醒或即时告警消息（例如 Telegram 的 reply + disable_notification: false）。 */
   sendWakeup?(
     chat: ChatTarget,
-    text: string,
+    html: string,
     opts?: { replyToExternalId?: string | null; urlButton?: { label: string; url: string } | null },
   ): Promise<string>;
   edit(chat: ChatTarget, externalId: string, payload: unknown): Promise<void>;

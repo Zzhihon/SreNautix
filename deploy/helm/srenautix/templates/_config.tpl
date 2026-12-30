@@ -472,16 +472,23 @@ notify:
         impact_cards: {{ .businessImpact.impactCards }}
         within: {{ .businessImpact.within }}
         topology_hops: {{ .businessImpact.topologyHops }}
-  {{- with $v.notifyP0Wakeup }}
+  {{- range $key, $w0 := dict "p0_wakeup" $v.notifyP0Wakeup "p1_reminder" $v.notifyP1Reminder }}
+  {{- with $w0 }}
   {{- if .enabled }}
-  p0_wakeup:
+  {{ $key }}:
     enabled: true
     after: {{ .after }}
     {{- with .repeatInterval }}
     repeat_interval: {{ . }}
     {{- end }}
+    {{- with .repeatIntervals }}
+    repeat_intervals: {{ toJson . }}
+    {{- end }}
     max_repeats: {{ int .maxRepeats }}
     telegram_ping: {{ .telegramPing }}
+    {{- with .alerts }}
+    alerts: {{ toJson . }}
+    {{- end }}
     {{- if .webhooks }}
     webhooks:
       {{- range $w := .webhooks }}
@@ -506,6 +513,7 @@ notify:
     {{- else }}
     webhooks: []
     {{- end }}
+  {{- end }}
   {{- end }}
   {{- end }}
 {{- end }}
