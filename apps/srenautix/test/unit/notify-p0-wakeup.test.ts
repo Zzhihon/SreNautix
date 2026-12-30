@@ -359,7 +359,9 @@ describe('P0WakeupService 行为', () => {
         rang.push(minute);
       }
     }
-    expect(rang).toEqual([5, 15, 35, 65, 125, 125 + 24 * 60]);
+    // 离上次提醒满 24 小时后开始新的一轮
+    const nextDay = 125 + 24 * 60;
+    expect(rang).toEqual([5, 15, 35, 65, 125, nextDay, nextDay + 10, nextDay + 30]);
     expect(sent[4]!.text).toContain('第 5/5 次提醒 · 24 小时内最后一次');
   });
 
